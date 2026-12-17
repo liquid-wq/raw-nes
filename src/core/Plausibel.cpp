@@ -27,6 +27,13 @@ std::string unplausibelGrund(int buildGelesen, int buildErwartet, const RamMap& 
     return std::string();
 }
 
+bool everDriveMenue(const std::vector<uint8_t>& cfg) {
+    if (cfg.size() < 8) return false;
+    const int mapIdx = cfg[0] | ((cfg[2] >> 4) << 8);
+    const bool unlock = (cfg[7] & 0x80) != 0;   // ctrl Bit 7 = ct_unlock
+    return mapIdx == 255 || !unlock;
+}
+
 std::optional<RamMap> Abfragefilter::weiter(const RamMap& ram) {
     warte_.push_back(ram);
     if ((int)warte_.size() <= k_) return std::nullopt;

@@ -109,6 +109,10 @@ private:
         std::set<uint32_t> needed;
     };
 
+    // Laeuft statt des Spiels das EverDrive-Menue (nach "Exit Game" im
+    // Ingame-Menue)? false auch, wenn die Einstellung nicht lesbar ist.
+    bool imEverDriveMenue(bool ohneWiederaufnahme = false);
+
     std::optional<std::vector<std::string>> hardcoreViolations();
     void checkHardcoreAtStart();
     void checkHardcoreOnReset();

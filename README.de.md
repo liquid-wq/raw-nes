@@ -16,7 +16,22 @@ Achievements frei, während du auf Originalhardware spielst.
 
 ---
 
-## Neu in 3.0.0
+## Neu in 3.1.0
+
+* **Popups über das OSSC mit [RAW-BEAM](https://liquid-wq.github.io/raw-beam/).**
+  Mit einem OSSC mit RAW-BEAM und einem USB-Blaster an seinem JTAG-Anschluss
+  erscheinen deine Achievements zusätzlich direkt im Bild des OSSC. Einschalten
+  unter Optionen &rarr; Popup &rarr; „Popup über OSSC aktivieren (RAW-BEAM)“.
+* **Achievement-Liste am Fernseher.** OK auf der OSSC-Fernbedienung öffnet die
+  Liste des laufenden Spiels über dem Bild. Blättern, Einzelheiten öffnen,
+  BACK schließt sie.
+* **Status im Bild.** Das OSSC zeigt, wann das EverDrive verbunden ist, wann
+  RAW-NES auf ein Spiel wartet und welches Spiel es erkannt hat.
+* **Arbeitet mit dem Ingame-Menü des EverDrive.** Öffnen und schließen, wie du
+  willst. Verlässt du ein Spiel mit „Exit Game“, beendet RAW-NES die
+  Überwachung sofort und übernimmt das nächste Spiel, das du startest.
+
+## 3.0.0
 
 * **Eine einzige Programmdatei.** Keine Installation, keine
   Laufzeitbibliotheken. Die FPGA-Kerne sind eingebaut und werden aus dem
@@ -43,6 +58,9 @@ Achievements frei, während du auf Originalhardware spielst.
 * EverDrive N8 PRO mit USB-Kabel zum PC
 * Windows 64-Bit
 * Ein RetroAchievements-Konto
+* Wahlweise, für Popups am Fernseher: ein OSSC mit der Firmware
+  [RAW-BEAM](https://liquid-wq.github.io/raw-beam/) und ein USB-Blaster an
+  seinem JTAG-Anschluss (Treiber libusb-win32, z. B. mit Zadig eingerichtet)
 
 ---
 
@@ -55,8 +73,8 @@ Achievements frei, während du auf Originalhardware spielst.
 4. SD-Karte zurück ins EverDrive und ein Spiel über das EverDrive-Menü
    starten. RAW-NES erkennt es und beginnt die Überwachung.
 
-Unterstützte Mapper-Gruppen: NROM und ähnliche (000), MMC1 und weitere (001),
-MMC3 (004), MMC5 (005), Konami VRC (021).
+Unterstützt werden unter anderem NROM, UxROM, CNROM und AxROM, MMC1 und MMC3,
+MMC5, die Konami-VRC-Familie und eine Reihe weiterer Mapper.
 
 Der Hardcore-Modus ist geplant, aber noch nicht aktiv: Freischaltungen
 zählen als Softcore, Leaderboard-Einträge werden nicht eingereicht.
@@ -66,7 +84,7 @@ zählen als Softcore, Leaderboard-Einträge werden nicht eingereicht.
 ## Ältere Fassungen
 
 Die Qt-Fassung (2.x) und die Python-Fassung liegen nur noch zum Nachlesen in
-[`legacy/`](legacy/). Sie werden nicht mehr gepflegt. Bitte 3.0.0 verwenden.
+[`legacy/`](legacy/). Sie werden nicht mehr gepflegt. Bitte die aktuelle Fassung verwenden.
 
 ---
 

@@ -7,6 +7,7 @@
 
 #include "ConditionEngine.h"
 #include "Md5.h"
+#include "Plausibel.h"
 #include "RomIndex.h"
 #include "ed_protocol.h"
 #include "fpga_installer.h"
@@ -80,6 +81,27 @@ int main() {
         Pruefe(p == soll, "memrd-Paket 0x1808810, 1 Byte");
         const auto s = ed_cmd(CMD_STATUS);
         Pruefe(s.size() == 4 && s[2] == 0x10 && s[3] == 0xEF, "Status-Kommando");
+    }
+
+    std::printf("\nSpiel oder EverDrive-Menue (Mapper-Einstellung 0x1800020)\n");
+    {
+        // Nach "Exit Game" im Ingame-Menue laeuft das EverDrive-Menue im
+        // geladenen Kern weiter; die Build-Kennung allein erkennt das nicht.
+        // Byte 0 = Mapper (unten), Byte 2 Bits 7-4 = Mapper (oben),
+        // Byte 7 Bit 7 = Freigabe (ct_unlock).
+        const std::vector<uint8_t> spiel   = {0x04, 0x03, 0x05, 0, 0, 0, 0, 0x82};
+        const std::vector<uint8_t> menue   = {0xFF, 0x03, 0x05, 0, 0, 0, 0, 0x82};
+        const std::vector<uint8_t> gesperrt = {0x04, 0x03, 0x05, 0, 0, 0, 0, 0x02};
+        const std::vector<uint8_t> hoch    = {0xFF, 0x03, 0x15, 0, 0, 0, 0, 0x82};   // Mapper 511
+        Pruefe(!rawnes::everDriveMenue(spiel), "Mapper 4 mit Freigabe = Spiel");
+        Pruefe(rawnes::everDriveMenue(menue), "Mapper 255 = EverDrive-Menue (Exit Game)");
+        Pruefe(rawnes::everDriveMenue(gesperrt), "ohne Freigabe-Bit = EverDrive-Menue");
+        Pruefe(!rawnes::everDriveMenue(hoch), "Mapper 511 ist nicht 255");
+        Pruefe(!rawnes::everDriveMenue({0xFF, 0x03}), "unvollstaendig gelesen = unbekannt, kein Abbruch");
+        // Die Pruefung der Build-Kennung allein haelt den Menue-Fall fuer
+        // plausibel; deshalb wird zusaetzlich die Mapper-Einstellung gelesen.
+        Pruefe(rawnes::unplausibelGrund(12, 12, rawnes::RamMap{{0x10, 1}, {0x11, 2}, {0x12, 3}, {0x13, 4}}).empty(),
+               "Build-Kennung allein erkennt das Menue nicht");
     }
 
     std::printf("\nBedingungsauswertung\n");

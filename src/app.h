@@ -162,6 +162,10 @@ private:
     void ZeichneLog();
     void ZeichneSeitenleiste();
     void ZeichneOptionenMenue();
+    // Achievement-Liste fuer die OSSC-Fernbedienung nachfuehren; Meldungen des
+    // OSSC-Bausteins abholen (je Bild).
+    void osscListe();
+    void osscPflegen();
     struct Gruppe {
         ImVec2 start;
         float breite = 0, innen = 0, inhaltX = 0;

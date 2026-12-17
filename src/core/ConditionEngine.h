@@ -84,9 +84,8 @@ public:
     // Bedingung mit dem hoechsten Hit-Ziel (>1) zurueck. hasProgress=false
     // wenn keine Bedingung ein Ziel >1 hat (dann macht ein Balken keinen
     // Sinn -- Achievement ist ein reiner Ja/Nein-Trigger).
-    // NEU in dieser Portierung, hat kein Python-Gegenstueck in
-    // ra_condition_nes.py -- keine Cross-Verifikation moeglich, nur
-    // logisch gegengeprueft (siehe tests/).
+    // Nur in dieser Fassung; die Python-Fassung hat keine
+    // Fortschrittsanzeige.
     struct ProgressInfo { int current = 0; int target = 0; bool hasProgress = false; };
     ProgressInfo progress() const;
 
@@ -105,19 +104,14 @@ private:
 // wird unterstuetzt -- ein einzelner Speicherzugriff (mit optionalem
 // Groessen-/Modifier-Suffix), keine AddSource-Ketten, keine $-Alternativen.
 // RAs volles Value-Format ist eine eigene Mini-Sprache mit eigenen
-// Trennzeichen (nicht '_'/'S' wie parseMemAddr) -- dafuer gibt es in
-// diesem Projekt keine funktionierende Referenz (ra_leaderboard_nes.py
-// ruft eine in ra_condition_nes.py nicht existierende Funktion auf, war
-// nie lauffaehig). Komplexere Werte werden erkannt und liefern
+// Trennzeichen (nicht '_'/'S' wie parseMemAddr) und wird hier nicht
+// nachgebildet. Komplexere Werte werden erkannt und liefern
 // std::nullopt, statt einen falschen Wert an RA zu senden.
 std::optional<double> evaluateSimpleValue(const std::string& valueExpr, const RamMap& ram);
 
 // Ein einzelner Leaderboard-Eintrag: Start-/Abbruch-/Einreich-Bedingung
 // (wiederverwendet AchievementRuntime -- gleiche Trigger-Syntax) plus
-// der (nur im einfachen Fall unterstuetzte) Wert. NEU in dieser
-// Portierung -- ra_leaderboard_nes.py war wegen der fehlenden
-// racond.parse_condition()-Funktion nie lauffaehig, es gibt also kein
-// funktionierendes Original zum 1:1-Portieren, nur die Absicht dahinter.
+// der (nur im einfachen Fall unterstuetzte) Wert.
 class LeaderboardRuntime {
 public:
     LeaderboardRuntime(long long id, std::string title, std::string format,

@@ -8,6 +8,8 @@
 #include <deque>
 #include <optional>
 #include <string>
+#include <vector>
+#include <cstdint>
 
 namespace rawnes {
 
@@ -16,6 +18,14 @@ namespace rawnes {
 // Rueckgabe: leer = plausibel, sonst ein kurzer Grund fuers Log
 // ("build ?", "build 0b", "FF", "00").
 std::string unplausibelGrund(int buildGelesen, int buildErwartet, const RamMap& ram);
+
+// Mapper-Einstellung des EverDrive (scfg[0..7] ab 0x1800020, sys_cfg.sv):
+// true, wenn statt des Spiels das EverDrive-Menue laeuft. Nach "Exit Game" im
+// Ingame-Menue bleibt der Kern geladen; das Menue laeuft darin als Mapper 255
+// (everdrive.sv: map_rst = map_idx == 255 | !ct_unlock), der Mitleser steht
+// still, die Build-Kennung antwortet aber weiter. Weniger als 8 Byte = unbekannt
+// = false.
+bool everDriveMenue(const std::vector<uint8_t>& cfg);
 
 // Wie viele plausible Abfragen eine Abfrage abwarten muss, bevor sie
 // ausgewertet wird. Faellt in dieser Zeit die Verbindung weg oder kommt eine

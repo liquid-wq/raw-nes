@@ -12,6 +12,39 @@ std::string g_sprache = "de";
 // Wortgleich aus der Qt-Fassung (i18n.h, rawnesTableEn).
 const std::unordered_map<std::string, std::string>& TabelleEn() {
     static const std::unordered_map<std::string, std::string> t = {
+        // OSSC-Einblendung
+        {"Popup über OSSC aktivieren (RAW-BEAM)",
+         "Enable popup via the OSSC (RAW-BEAM)"},
+        {"Braucht ein OSSC mit RAW-BEAM-Firmware und einen USB-Blaster.",
+         "Needs an OSSC with the RAW-BEAM firmware and a USB-Blaster."},
+        {"Testen",
+         "Test"},
+        {"Erkennung abgebrochen: Die Konsole steht im EverDrive-Menü. Bitte ein Spiel starten.",
+         "Detection cancelled: the console is in the EverDrive menu. Please start a game."},
+        {"Sendet eine Probe-Einblendung an das OSSC.",
+         "Sends a test popup to the OSSC."},
+        {"Anleitung: so wird der USB-Blaster angeschlossen",
+         "Guide: how to connect the USB-Blaster"},
+        {"OSSC: verbunden",
+         "OSSC: connected"},
+        {"OSSC: kein USB-Blaster angesteckt",
+         "OSSC: no USB-Blaster plugged in"},
+        {"OSSC: USB-Blaster mit falschem Treiber (libusb-win32 nötig, z. B. mit Zadig)",
+         "OSSC: USB-Blaster has the wrong driver (needs libusb-win32, e.g. with Zadig)"},
+        {"OSSC: USB-Blaster von einem anderen Programm belegt",
+         "OSSC: USB-Blaster is in use by another program"},
+        {"OSSC: keine Antwort - ist das OSSC eingeschaltet?",
+         "OSSC: no answer - is the OSSC switched on?"},
+        {"OSSC: ohne RAW-BEAM-Firmware",
+         "OSSC: no RAW-BEAM firmware"},
+        {"OSSC: wird gesucht...",
+         "OSSC: searching..."},
+        {"OSSC: Übertragung fehlgeschlagen.",
+         "OSSC: transfer failed."},
+        {"OSSC: Einblendung gesendet.",
+         "OSSC: popup sent."},
+        {"OSSC: Verbindung in Ordnung, Probe-Einblendung gesendet.",
+         "OSSC: connection OK, test popup sent."},
         {"    (Ordner existiert nicht)\n",
          "    (folder does not exist)\n"},
         {"  FEHLER: %1\n",
@@ -506,7 +539,7 @@ const std::unordered_map<std::string, std::string>& TabelleEn() {
     return t;
 }
 
-// Weitere Sprachen (es, pt, fr, it, pl), erzeugt von sprachen/erzeuge.py.
+// Weitere Sprachen (es, pt, fr, it, pl).
 const char* const kWeitere[] = {"es", "pt", "fr", "it", "pl"};
 int g_weitere = -1;   // Index in kWeitere, -1 = deutsch oder englisch
 

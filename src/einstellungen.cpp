@@ -34,6 +34,7 @@ void Einstellungen::Laden(const std::string& pfad) {
     if (const Json* v = obj.find("setup_done"); v && v->type() == Json::Type::Bool) einrichtungFertig = v->as_bool();
     raPassAlt = Text(obj, "ra_pass");
     if (const Json* v = obj.find("message_read"); v && v->type() == Json::Type::Int) messageRead = v->as_int();
+    if (const Json* v = obj.find("popup_ossc"); v && v->type() == Json::Type::Bool) popupOssc = v->as_bool();
     const Json* merken = obj.find("remember_login");
     rememberLogin = (merken && merken->type() == Json::Type::Bool) ? merken->as_bool() : true;
     language = Text(obj, "language", "de");
@@ -59,6 +60,7 @@ void Einstellungen::Speichern(const std::string& pfad) const {
     obj.set("ra_token", Json::string(rememberLogin ? raToken : std::string()));
     obj.set("message_read", Json::integer(messageRead));
     obj.set("setup_done", Json::boolean(einrichtungFertig));
+    obj.set("popup_ossc", Json::boolean(popupOssc));
     obj.set("language", Json::string(language));
     if (!sdRoot.empty()) obj.set("sd_root", Json::string(sdRoot));
     if (!coresDir.empty()) obj.set("cores_dir", Json::string(coresDir));

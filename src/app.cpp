@@ -2,6 +2,7 @@
 
 #include "erzeugt_logo.h"
 #include "i18n.h"
+#include "ossc.h"
 #include "plattform.h"
 #include "popup.h"
 #include "ra_http.h"
@@ -20,7 +21,7 @@
 namespace fs = std::filesystem;
 
 #ifndef RAWNES_VERSION
-#define RAWNES_VERSION "3.0.0"
+#define RAWNES_VERSION "3.1.0"
 #endif
 
 namespace {
@@ -357,6 +358,12 @@ void App::verdrahteWorker() {
                 z.state = already.count(ac.id) ? AchState::Unlocked : AchState::Locked;
                 ach_.push_back(std::move(z));
             }
+            // Kurze Rueckmeldung im OSSC-Bild: Spiel erkannt
+            if (cfg_.popupOssc && ossc::verfuegbar()) {
+                ossc::status(game.name, std::to_string(game.achievements.size()) + " achievements, " +
+                                            std::to_string(already.size()) + " unlocked");
+            }
+            osscListe();
         });
     };
     w.unlocked = [this](const std::string& title, int points, long long achId, bool hardcore) {
@@ -376,6 +383,10 @@ void App::verdrahteWorker() {
                 if (png.empty()) png = LeseDatei(plattform::ExeOrdner() + "/badge_cache/" + badge + ".png");
             }
             popup::Zeigen(title, desc, points, png, T("ACHIEVEMENT FREIGESCHALTET!"), std::string(T("%1 Pkt")).substr(3), dpi_);
+            // Zusaetzlich im Bild des OSSC (laeuft im Hintergrund).
+            if (cfg_.popupOssc && ossc::verfuegbar())
+                ossc::zeigen(title, desc, points, std::string(T("%1 Pkt")).substr(3));
+            osscListe();
         });
     };
     w.progressChanged = [this](long long achId, int current, int target) {
@@ -426,10 +437,15 @@ void App::verdrahteWorker() {
             selectedId_ = -1;
             lbs_.clear();
             live_.clear();
+            osscListe();
         });
     };
     w.leerlaufStatus = [this](int zustand) {
         Post([this, zustand]() {
+            // Kurze Rueckmeldung im OSSC-Bild: EverDrive im Menue erreichbar
+            // (bleibt stehen, bis das Spiel erkannt ist)
+            if (zustand == 1 && leerlauf_ != 1 && cfg_.popupOssc && ossc::verfuegbar())
+                ossc::status("EverDrive N8 PRO connected", "Waiting for a game", true);
             leerlauf_ = zustand;
             if (zustand == 1 || zustand == 3) autoPause_ = false;   // Spiel verlassen: das naechste startet von selbst
             if (monitoring_) return;
@@ -595,6 +611,53 @@ void App::appendLog(const std::string& msg) {
 // Ablaeufe
 // ============================================================================
 
+// Kurzer Text zum Zustand der OSSC-Verbindung (Anzeige und Log).
+static const char* OsscText(ossc::Ergebnis e) {
+    switch (e) {
+    case ossc::Ergebnis::Gesendet:
+    case ossc::Ergebnis::Bereit:          return T("OSSC: verbunden");
+    case ossc::Ergebnis::KeinBlaster:     return T("OSSC: kein USB-Blaster angesteckt");
+    case ossc::Ergebnis::FalscherTreiber: return T("OSSC: USB-Blaster mit falschem Treiber (libusb-win32 nötig, z. B. mit Zadig)");
+    case ossc::Ergebnis::Belegt:          return T("OSSC: USB-Blaster von einem anderen Programm belegt");
+    case ossc::Ergebnis::KeinOssc:        return T("OSSC: keine Antwort - ist das OSSC eingeschaltet?");
+    case ossc::Ergebnis::KeineFirmware:   return T("OSSC: ohne RAW-BEAM-Firmware");
+    case ossc::Ergebnis::Unbekannt:       return T("OSSC: wird gesucht...");
+    default:                              return T("OSSC: Übertragung fehlgeschlagen.");
+    }
+}
+
+// Achievement-Liste fuer das OSSC (OK auf der Fernbedienung zeigt sie im Bild).
+// Leerer Name = kein Spiel: die Fernbedienung wird nicht abgefragt.
+void App::osscListe() {
+    if (!ossc::verfuegbar()) return;
+    std::vector<ossc::Eintrag> ev;
+    if (cfg_.popupOssc)
+        for (const auto& z : ach_)
+            ev.push_back({z.title, z.points, z.state != AchState::Locked, z.desc});
+    ossc::liste(ev.empty() ? std::string() : gameStatus_, ev);
+}
+
+// Rueckmeldungen der OSSC-Einblendung. Ins Log nur, was sich aendert: Fehler
+// einmal, bis die Verbindung wieder steht; Einblendungen und Test immer.
+void App::osscPflegen() {
+    if (!ossc::verfuegbar()) return;
+    ossc::aktiv(cfg_.popupOssc);
+    static int gemeldet = -1;   // zuletzt ins Log geschriebener Zustand
+    auto melden = [&](ossc::Ergebnis e) {
+        const int z = (e == ossc::Ergebnis::Gesendet) ? static_cast<int>(ossc::Ergebnis::Bereit) : static_cast<int>(e);
+        if (z == gemeldet) return;
+        gemeldet = z;
+        appendLog(OsscText(e));
+    };
+    for (ossc::Ergebnis e : ossc::abholen()) {
+        if (e == ossc::Ergebnis::Gesendet) { melden(e); appendLog(T("OSSC: Einblendung gesendet.")); }
+        else if (e == ossc::Ergebnis::Bereit) { melden(e); appendLog(T("OSSC: Verbindung in Ordnung, Probe-Einblendung gesendet.")); }
+        else melden(e);
+    }
+    if (cfg_.popupOssc && ossc::zustand() != ossc::Ergebnis::Unbekannt) melden(ossc::zustand());
+    else gemeldet = -1;
+}
+
 void App::onLogin() {
     const std::string user = userBuf_;
     const std::string pw = passBuf_;
@@ -746,6 +809,7 @@ void App::onToggleMonitor() {
     selectedId_ = -1;
     lbs_.clear();
     live_.clear();
+    osscListe();
     // Hardcore wird genau hier einmal gelesen -- waehrend der Ueberwachung
     // gesperrt, sonst behauptete das Haekchen etwas Falsches.
     hardcoreEnabled_ = false;
@@ -1595,6 +1659,7 @@ void App::Zeichnen() {
         checkCores(false);
     }
     autoVerbindenPruefen();
+    osscPflegen();
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
@@ -1707,6 +1772,22 @@ void App::ZeichneOptionenMenue() {
         // erreichbar, deshalb ausdruecklich im Menue.
         if (ImGui::MenuItem(T("Original-Mapper wiederherstellen"))) onRestoreClicked();
         ImGui::Separator();
+        // Popup zusaetzlich im Bild eines OSSC (nur in Bauten mit dem OSSC-Teil)
+        if (ossc::verfuegbar() && ImGui::BeginMenu("Popup")) {
+            if (ImGui::MenuItem(T("Popup über OSSC aktivieren (RAW-BEAM)"), nullptr, cfg_.popupOssc)) {
+                cfg_.popupOssc = !cfg_.popupOssc;
+                saveConfig();
+                osscListe();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", T("Braucht ein OSSC mit RAW-BEAM-Firmware und einen USB-Blaster."));
+            if (ImGui::MenuItem(T("Testen"), nullptr, false, cfg_.popupOssc)) ossc::testen();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("Sendet eine Probe-Einblendung an das OSSC."));
+            if (ImGui::MenuItem(T("Anleitung: so wird der USB-Blaster angeschlossen")))
+                plattform::UrlOeffnen("https://liquid-wq.github.io/raw-beam/setup.html#blaster");
+            ImGui::EndMenu();
+        }
+        if (ossc::verfuegbar()) ImGui::Separator();
         if (ImGui::BeginMenu(T("Sprache / Language"))) {
             for (const auto& sp : kSprachen)
                 if (ImGui::MenuItem(sp.name, nullptr, i18n::Sprache() == sp.kennung)) setLanguage(sp.kennung);
@@ -1910,6 +1991,12 @@ void App::ZeichneEverDrive() {
     (void)s;
 
     Txt(f_.ui, 12, kTextMuted, gameStatus_.empty() ? T("kein Spiel geladen") : gameStatus_);
+    // Verbindung zum OSSC (nur mit eingeschalteter Option)
+    if (cfg_.popupOssc && ossc::verfuegbar()) {
+        const ossc::Ergebnis oz = ossc::zustand();
+        Txt(f_.ui, 12, oz == ossc::Ergebnis::Bereit ? kUnlocked : oz == ossc::Ergebnis::Unbekannt ? kTextMuted : kRed,
+            OsscText(oz));
+    }
 
     // Zeile: [ROM-Sammlung indexieren...] Status
     {

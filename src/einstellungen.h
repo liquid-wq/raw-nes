@@ -22,6 +22,8 @@ struct Einstellungen {
     // Ersteinrichtung bis zum Ende durchlaufen. Fehlt der Eintrag in einer
     // vorhandenen Datei (aeltere Fassung), gilt sie als erledigt.
     bool einrichtungFertig = true;
+    // Popup zusaetzlich im Bild eines OSSC mit RAW-BEAM-Firmware (USB-Blaster).
+    bool popupOssc = false;
 
     // Fehlende oder kaputte Datei: Standardwerte.
     void Laden(const std::string& pfad);

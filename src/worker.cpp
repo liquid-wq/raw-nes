@@ -122,7 +122,8 @@ void MonitorWorker::pruefeLeerlauf() {
         zustand = 1;   // 1 = EverDrive-Menue (kein Spiel mit unserem Kern)
         try {
             Bytes b = ed_->memrdNoRecover(snoopBase_ + kBuildOffset, 1);
-            if (!b.empty() && (b[0] == kFpgaBuildExpected || b[0] == 11)) zustand = 2;   // Spiel laeuft
+            if (!b.empty() && (b[0] == kFpgaBuildExpected || b[0] == 11)
+                && !imEverDriveMenue(true)) zustand = 2;   // Spiel laeuft (nicht Menue im geladenen Kern)
         } catch (const std::exception&) {}
     }
     if (zustand != leerlaufZustand_) {
@@ -312,6 +313,11 @@ std::vector<rawnes::RomIndexEntry> MonitorWorker::filterByMapper(
 MonitorWorker::DetectResult MonitorWorker::tryAutoDetect() {
     DetectResult result;
     if (!ed_) return result;
+    if (imEverDriveMenue()) {
+        // Nach "Exit Game" stehen im Mitleser noch die Werte des alten Spiels.
+        emitLog(T("Erkennung abgebrochen: Die Konsole steht im EverDrive-Menü. Bitte ein Spiel starten."));
+        return result;
+    }
     try {
         Bytes vecRaw = ed_->memrd(snoopBase_ + kVecOffset, 8);
         std::array<uint8_t, 6> vec6{};
@@ -744,6 +750,16 @@ void MonitorWorker::doContinueWithPath(const std::string& path, const std::strin
     unplausibelFolge_ = 0;
     filter_.verwerfen();
     runPollLoop();
+}
+
+bool MonitorWorker::imEverDriveMenue(bool ohneWiederaufnahme) {
+    if (!ed_) return false;
+    try {
+        Bytes cfg = ohneWiederaufnahme ? ed_->memrdNoRecover(kCfgBase, 8) : ed_->memrd(kCfgBase, 8);
+        return rawnes::everDriveMenue(cfg);
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 // ================= Hardcore-Pruefung =================
@@ -1350,7 +1366,8 @@ void MonitorWorker::runPollLoop() {
                 const uint8_t gen = gb[0];
                 neustartUndSst();
 
-                bool plausibel = (messBuild == fpgaBuild_);
+                const bool menue = imEverDriveMenue();
+                bool plausibel = (messBuild == fpgaBuild_) && !menue;
                 uint8_t neu = (uint8_t)(gen - ringGen_);
                 if (plausibel && neu >= kRingAbschnitte) {   // laenger nicht gelesen, als der Ring haelt
                     ringLuecke("Ring übergelaufen");
@@ -1395,7 +1412,8 @@ void MonitorWorker::runPollLoop() {
                         unplausibelLaeuft = true;
                         unplausibelSeit = Clock::now();
                         emitLog(Fmt(T("Unplausible Werte (%1) -- nicht ausgewertet. Konsole aus oder Spiel verlassen?"),
-                                    {rawnes::unplausibelGrund(messBuild, fpgaBuild_, rawnes::RamMap())}));
+                                    {menue ? std::string(T("EverDrive-Menü"))
+                                           : rawnes::unplausibelGrund(messBuild, fpgaBuild_, rawnes::RamMap())}));
                     }
                     if (MsSeit(unplausibelSeit) >= (kMessung ? 10000 : 1000)) {
                         emitLog(T("Kein Spiel mehr erkannt -- Monitor gestoppt. Spiel starten, dann erneut auf "
@@ -1452,7 +1470,8 @@ void MonitorWorker::runPollLoop() {
                     if (!bb.empty()) messBuild = bb[0];
                 } catch (const std::exception&) {}
                 // Gemeinsamer Baustein mit dem Pruefstand (core/Plausibel).
-                const std::string grund = rawnes::unplausibelGrund(messBuild, fpgaBuild_, ram);
+                const std::string grund = imEverDriveMenue() ? std::string(T("EverDrive-Menü"))
+                                                             : rawnes::unplausibelGrund(messBuild, fpgaBuild_, ram);
                 if (!grund.empty()) {
                     messZeile(messBuild, ram, "VERWORFEN(" + grund + ")");
                     filter_.verwerfen();   // wartende Abfragen sind damit auch nicht bestaetigt

@@ -27,7 +27,7 @@ set(CMAKE_C_STANDARD 99)
 # beginnt nach dem letzten Qt-Stand (Build 46), damit keine Nummer doppelt
 # vorkommt. Steht auch im Dateinamen (rawnes_bN.exe).
 # ---------------------------------------------------------------------------
-set(BUILD_NR 53)
+set(BUILD_NR 57)
 
 set(DEPS_DIR "${CMAKE_SOURCE_DIR}/../ra_nes_deps" CACHE PATH "Ordner mit miniz/ und nlohmann/")
 set(IMGUI_DIR "${CMAKE_SOURCE_DIR}/../ra_saturn_deps/imgui" CACHE PATH "Ordner mit imgui.cpp")
@@ -72,6 +72,14 @@ set(CORE_SOURCES
     "${MINIZ_DIR}/miniz.c"
 )
 
+# Einblendung ueber das OSSC (RAW-BEAM): fehlt src/zusatz/ossc.cpp, wird der
+# Platzhalter gebaut (Programm ohne diese Funktion).
+if(EXISTS "${CMAKE_SOURCE_DIR}/src/zusatz/ossc.cpp")
+    set(OSSC_SOURCE src/zusatz/ossc.cpp)
+else()
+    set(OSSC_SOURCE src/zusatz/ossc_leer.cpp)
+endif()
+
 add_executable(rawnes WIN32
     src/main.cpp
     "${CMAKE_BINARY_DIR}/erzeugt/app.rc"
@@ -85,6 +93,7 @@ add_executable(rawnes WIN32
     src/ra_http.cpp
     src/einstellungen.cpp
     src/plattform.cpp
+    ${OSSC_SOURCE}
     ${CORE_SOURCES}
     ${IMGUI_SOURCES}
 )
@@ -92,6 +101,7 @@ add_executable(rawnes WIN32
 target_include_directories(rawnes PRIVATE
     src
     src/core
+    src/zusatz
     "${IMGUI_DIR}"
     "${IMGUI_DIR}/backends"
     "${MINIZ_DIR}"

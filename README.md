@@ -16,7 +16,22 @@ you play on original hardware.
 
 ---
 
-## What's new in 3.0.0
+## What's new in 3.1.0
+
+* **Popups via the OSSC with [RAW-BEAM](https://liquid-wq.github.io/raw-beam/).**
+  With an OSSC running RAW-BEAM and a USB-Blaster on its JTAG port, your
+  achievements also appear right in the OSSC picture while you play. Turn it
+  on under Options &rarr; Popup &rarr; "Enable popup via the OSSC (RAW-BEAM)".
+* **Achievement list on the TV.** Press OK on the OSSC remote and the list of
+  the current game opens on top of the picture. Scroll through it, open the
+  details, BACK closes it.
+* **Status in the picture.** The OSSC shows when the EverDrive is connected,
+  when RAW-NES is waiting for a game and which game it has recognized.
+* **Works with the EverDrive in-game menu.** Open and close it as you like.
+  Leave a game with "Exit Game" and RAW-NES ends monitoring right away and
+  picks up the next game you start.
+
+## 3.0.0
 
 * **One program file.** No installation, no runtime libraries. The FPGA
   cores are built in and set up onto the SD card from inside the program.
@@ -43,6 +58,9 @@ you play on original hardware.
 * EverDrive N8 PRO with a USB cable to the PC
 * Windows 64-bit
 * A RetroAchievements account
+* Optional, for popups on the TV: an OSSC with the
+  [RAW-BEAM](https://liquid-wq.github.io/raw-beam/) firmware and a USB-Blaster
+  on its JTAG port (driver libusb-win32, e.g. installed with Zadig)
 
 ---
 
@@ -55,8 +73,8 @@ you play on original hardware.
 4. Put the SD card back into the EverDrive and start a game from the
    EverDrive menu. RAW-NES detects it and starts monitoring.
 
-Supported mapper groups: NROM and similar (000), MMC1 and others (001),
-MMC3 (004), MMC5 (005), Konami VRC (021).
+Supported mappers include NROM, UxROM, CNROM and AxROM, MMC1 and MMC3,
+MMC5, the Konami VRC family and a number of further mappers.
 
 Hardcore mode is planned but not active yet: unlocks are recorded as
 softcore, and leaderboard entries are not submitted.
@@ -67,7 +85,7 @@ softcore, and leaderboard entries are not submitted.
 
 The Qt version (2.x) and the Python version are kept in
 [`legacy/`](legacy/) for reference only. They are no longer maintained.
-Please use 3.0.0.
+Please use the current version.
 
 ---
 
