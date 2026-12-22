@@ -282,14 +282,21 @@ bool compareVals(double a, const std::string& op, double b) {
 
 std::vector<ConditionGroup> parseMemAddr(const std::string& memaddr) {
     std::vector<ConditionGroup> groups;
-    for (const auto& grp : splitAltGroups(memaddr)) {
+    // Eine leere Kerngruppe vor den Alternativen ("S...S...") zaehlt als
+    // erfuellt. Ohne sie wuerde die erste Alternative zur Kerngruppe und
+    // muesste zusaetzlich zu einer anderen gelten.
+    const auto teile = splitAltGroups(memaddr);
+    size_t nummer = 0;
+    for (const auto& grp : teile) {
+        const bool leererKern = nummer++ == 0 && teile.size() > 1;
         ConditionGroup conds;
         for (const auto& piece : splitChar(grp, '_')) {
             std::string c = trim(piece);
             if (!c.empty()) conds.push_back(parseConditionLine(c));
         }
-        if (!conds.empty()) groups.push_back(std::move(conds));
+        if (!conds.empty() || leererKern) groups.push_back(std::move(conds));
     }
+    if (groups.size() == 1 && groups[0].empty()) groups.clear();
     return groups;
 }
 

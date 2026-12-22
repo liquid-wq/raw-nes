@@ -108,11 +108,11 @@ void MonitorWorker::run() {
 // Ohne laufenden Monitor alle 3 s nachsehen, ob unser Kern laeuft. Meldet nur
 // Aenderungen. Konsole aus und EverDrive-Menue sind dabei nicht zu
 // unterscheiden: in beiden Faellen laeuft der Kern nicht, das EverDrive
-// antwortet aber weiter ueber USB (Messung 04.11.2026).
+// antwortet aber weiter ueber USB.
 void MonitorWorker::pruefeLeerlauf() {
     if (!ed_ || running_) return;
     // Systeminfo (CMD_SYS_INF): liefert das EverDrive nur bei eingeschalteter
-    // Konsole (Messung 05.11.2026: im Menue pwr_sys=1, bei ausgeschalteter
+    // Konsole (im Menue pwr_sys=1, bei ausgeschalteter
     // Konsole keine Antwort). Bleibt sie aus, ist die alte Verbindung
     // ausserdem tot -- einmal neu oeffnen und erneut fragen.
     Bytes si = ed_->sysInfoNoRecover();
@@ -369,7 +369,7 @@ MonitorWorker::DetectResult MonitorWorker::tryAutoDetect() {
                     // zu irgendeinem 8-KB-Bereich der Datei? Mapper, die den ganzen
                     // Bereich $8000-$FFFF umschalten (AxROM, Color Dreams ...),
                     // zeigen sie oft aus einem anderen als dem letzten Bereich
-                    // (Messung an 4020 ROMs: 63 Faelle, z. B. Wizards & Warriors).
+                    // (z. B. Wizards & Warriors).
                     bool passt = false;
                     if (vecDatei && datei.size() >= 16) {
                         const size_t start = 16 + ((datei[6] & 0x04) ? 512 : 0);
@@ -1398,7 +1398,7 @@ void MonitorWorker::runPollLoop() {
                     // FPGA selbst, beim Ausschalten kommen schlicht keine mehr
                     // (Build-Kennung und Verbindung zeigen das). Im Titelbild stehen
                     // bei kleinen Sets aber oft wirklich alle Werte auf 00
-                    // (California Games, 05.11.2026) -- das ist kein Fehler.
+                    // -- das ist kein Fehler.
                     messZeile(messBuild, ram, "bild", lastResetCtr_);
                     auto frei = filter_.weiter(ram);
                     if (!frei) continue;
@@ -1457,8 +1457,8 @@ void MonitorWorker::runPollLoop() {
             }
 
             // SCHUTZ GEGEN FEHLBUCHUNGEN beim Ausschalten oder Verlassen des
-            // Spiels (Hardwaretest 04.11.2026: zwei falsche Freischaltungen
-            // beim Ausschalten). Eine Abfrage wird NICHT ausgewertet, wenn
+            // Spiels: Der Bus liefert dann Leerlaufwerte, die keine
+            // Spielwerte sind. Eine Abfrage wird NICHT ausgewertet, wenn
             //  a) die Build-Kennung des Kerns nicht mehr stimmt (Kern laeuft
             //     nicht mehr) oder
             //  b) alle Werte gleichzeitig FF oder 00 sind (Leerlauf des Busses).
@@ -1520,8 +1520,8 @@ void MonitorWorker::runPollLoop() {
             }
             // memrd hat bereits einmal neu verbunden und erneut gelesen. Klappt
             // es trotzdem nicht (Konsole aus, Kabel ab), Monitor stoppen statt
-            // endlos weiter zu versuchen (Messung 04.11.2026: alle 6-7 s ein
-            // neuer Versuch, ohne Aussicht).
+            // endlos weiter zu versuchen: Jeder weitere Versuch waere
+            // ohne Aussicht.
             if (connectionLost) connectionLost(e.what());
             if (spielVerlassen) spielVerlassen();
             emitLog(T("Monitor gestoppt -- keine Verbindung zum EverDrive. Konsole wieder an? Dann Spiel "

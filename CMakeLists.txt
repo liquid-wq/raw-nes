@@ -27,7 +27,8 @@ set(CMAKE_C_STANDARD 99)
 # beginnt nach dem letzten Qt-Stand (Build 46), damit keine Nummer doppelt
 # vorkommt. Steht auch im Dateinamen (rawnes_bN.exe).
 # ---------------------------------------------------------------------------
-set(BUILD_NR 57)
+set(BUILD_NR 61)
+set(VERSION_TEXT "3.1.1")
 
 set(DEPS_DIR "${CMAKE_SOURCE_DIR}/../ra_nes_deps" CACHE PATH "Ordner mit miniz/ und nlohmann/")
 set(IMGUI_DIR "${CMAKE_SOURCE_DIR}/../ra_saturn_deps/imgui" CACHE PATH "Ordner mit imgui.cpp")
@@ -41,6 +42,8 @@ endforeach()
 
 # Programmsymbol, FPGA-Kerne und Intro-Bilder als Windows-Ressourcen.
 set(ASSETS_DIR "${CMAKE_SOURCE_DIR}/assets")
+# Kennung, an der das Update per Klick die neue Exe erkennt.
+file(WRITE "${CMAKE_BINARY_DIR}/erzeugt/update-id.txt" "RAW-NES|${BUILD_NR}|${VERSION_TEXT}")
 configure_file(src/app.rc.in "${CMAKE_BINARY_DIR}/erzeugt/app.rc" @ONLY)
 # Die Kerne stehen nur in der .rc -- ohne diese Angabe merkt Ninja nicht, dass
 # sie sich geaendert haben, und baut die alten weiter ein.
@@ -84,6 +87,7 @@ add_executable(rawnes WIN32
     src/main.cpp
     "${CMAKE_BINARY_DIR}/erzeugt/app.rc"
     src/app.cpp
+    src/direktupdate.cpp
     src/intro.cpp
     src/popup.cpp
     src/bilder.cpp
@@ -110,6 +114,7 @@ target_include_directories(rawnes PRIVATE
 
 target_compile_definitions(rawnes PRIVATE
     RAWNES_BUILD=${BUILD_NR}
+    RAWNES_VERSION="${VERSION_TEXT}"
     UNICODE _UNICODE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
@@ -119,6 +124,7 @@ target_link_libraries(rawnes PRIVATE
     opengl32 gdi32 user32 shell32 comdlg32 dwmapi
     setupapi        # Auflisten der seriellen Anschluesse samt USB-Kennung
     winhttp         # HTTPS zu RetroAchievements
+    bcrypt          # SHA-256 der Update-Pakete
     gdiplus ole32   # PNG dekodieren, Freischalt-Einblendung
 )
 

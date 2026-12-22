@@ -105,6 +105,8 @@ private:
     void ZeigeKatze();
     void setLanguage(const std::string& lang);
     void checkForUpdate();     // version_rawnes.txt auf der Projektseite
+    void VersionWechseln(std::function<void()> vorbereiten);
+    bool wechselLaeuft_ = false;
     void ZeigeAbschluss();     // Schlussfenster der Ersteinrichtung
     bool mapperSpaeter_ = false;        // Ersteinrichtung: Mapper uebersprungen
     bool abschlussNachIndex_ = false;   // Abschluss erst, wenn der Index fertig ist
@@ -199,7 +201,7 @@ private:
     std::string coresDir_;
     std::unique_ptr<rawnes::FpgaInstaller> installer_;
     bool connected_ = false;
-    // Automatisch verbinden und starten (05.11.2026):
+    // Automatisch verbinden und starten:
     bool autoVerbinden_ = false;      // laufender Verbindungsversuch kam von selbst
     long long naechsteVerbindungMs_ = 0;
     bool autoPause_ = false;

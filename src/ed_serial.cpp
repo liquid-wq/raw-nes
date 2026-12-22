@@ -202,10 +202,10 @@ bool EdSerial::recover() {
         P(std::string("recover: ") + portname_ + " -- " + e.what());
     } catch (...) {}
 
-    // Nur Anschluesse des EverDrive N8 PRO (VID 38DF / PID 0017). Frueher
-    // wurden hier ALLE Anschluesse probiert, auch Bluetooth -- deren Oeffnen
-    // kann ewig dauern; Folge (Test 04.11.2026): nach dem Ausschalten der
-    // Konsole hing die Abfrage, und das Programm liess sich nicht beenden.
+    // Nur Anschluesse des EverDrive N8 PRO (VID 38DF / PID 0017).
+    // Andere Anschluesse, etwa Bluetooth, bleiben unberuehrt: Ihr Oeffnen kann
+    // sehr lange dauern und wuerde nach dem Ausschalten der Konsole die
+    // Abfrage und das Beenden des Programms aufhalten.
     for (const auto& info : availableSerialPorts()) {
         if (!(info.hatKennung && info.vid == 0x38DF && info.pid == 0x0017)) continue;
         if (info.name == portname_) continue;   // schon oben versucht

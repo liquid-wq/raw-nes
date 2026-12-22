@@ -106,6 +106,19 @@ int main() {
 
     std::printf("\nBedingungsauswertung\n");
     {
+        // Leere Kerngruppe: eine von zwei Alternativen genuegt.
+        const auto a1 = rawnes::collectAddresses({{"1", "0xH0010=5"}})[0];
+        const auto a2 = rawnes::collectAddresses({{"1", "0xH0011=7"}})[0];
+        const rawnes::RamMap nichts{{a1, 0}, {a2, 0}}, erste{{a1, 5}, {a2, 0}}, zweite{{a1, 0}, {a2, 7}};
+        rawnes::AchievementRuntime x("S0xH0010=5S0xH0011=7"), y("S0xH0010=5S0xH0011=7"), z("S0xH0010=5S0xH0011=7"),
+            kern("0xH0010=5S0xH0011=7");
+        Pruefe(!x.unsupported() && !x.update(nichts, &nichts), "leere Kerngruppe: keine Alternative, kein Ausloesen");
+        Pruefe(y.update(erste, &nichts), "leere Kerngruppe: erste Alternative allein loest aus");
+        Pruefe(z.update(zweite, &nichts), "leere Kerngruppe: zweite Alternative allein loest aus");
+        Pruefe(!kern.update(erste, &nichts), "belegte Kerngruppe: ohne Alternative kein Ausloesen");
+        Pruefe(rawnes::AchievementRuntime("").unsupported(), "leere Bedingung bleibt nicht unterstuetzt");
+    }
+    {
         rawnes::AchievementRuntime rt("0xH0010=5");
         rawnes::RamMap prev{{0x10, 0}}, ram{{0x10, 0}};
         Pruefe(!rt.unsupported(), "0xH0010=5 wird unterstützt");

@@ -16,7 +16,14 @@ you play on original hardware.
 
 ---
 
-## What's new in 3.1.0
+## What's new in 3.1.1
+
+* **Update with one click.** From now on, new versions can be installed from
+  within the program.
+* **Improved achievement detection.** Some achievements that did not unlock
+  before now unlock correctly.
+
+## 3.1.0
 
 * **Popups via the OSSC with [RAW-BEAM](https://liquid-wq.github.io/raw-beam/).**
   With an OSSC running RAW-BEAM and a USB-Blaster on its JTAG port, your

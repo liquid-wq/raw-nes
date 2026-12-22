@@ -26,6 +26,7 @@
 
 #include "app.h"
 #include "bilder.h"
+#include "direktupdate.h"
 #include "einstellungen.h"
 #include "i18n.h"
 #include "intro.h"
@@ -79,6 +80,8 @@ void AbsturzMelden(const char* ursache, unsigned long code, const void* adresse)
     }
     const std::string text = Fmt(T("Das Programm ist abgestürzt.\n\nEinzelheiten stehen in %1"),
                                  {plattform::Utf8(datei)});
+    // Waehrend der Startpruefung eines Updates kein Fenster: der Helfer holt die alte Version zurueck.
+    if (direktupdate::StartPruefung()) return;
     ::MessageBoxW(nullptr, plattform::Breit(text).c_str(), L"RAW-NES", MB_ICONERROR | MB_TOPMOST);
 }
 
@@ -319,6 +322,8 @@ void RahmenAnlegen(HWND hwnd, const RECT& innen) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
+    const int updateHelfer = direktupdate::HelferStart();
+    if (updateHelfer >= 0) return updateHelfer;
     ::SetUnhandledExceptionFilter(AufAbsturz);
     std::set_terminate(AufTerminate);
 
@@ -377,7 +382,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
                                   nullptr, nullptr, inst, nullptr);
     if (!hwnd) return 1;
     if (!CreateGlContext(hwnd)) {
-        ::MessageBoxW(nullptr, L"OpenGL-Kontext konnte nicht angelegt werden.", L"RAW-NES", MB_ICONERROR);
+        if (!direktupdate::StartPruefung())
+            ::MessageBoxW(nullptr, L"OpenGL-Kontext konnte nicht angelegt werden.", L"RAW-NES", MB_ICONERROR);
         ::DestroyWindow(hwnd);
         return 1;
     }
@@ -430,7 +436,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
             if (msg.message == WM_QUIT) running = false;
         }
         if (!running) break;
-        if (::IsIconic(hwnd)) { ::Sleep(30); continue; }
+        direktupdate::Aufraeumen();
+        if (::IsIconic(hwnd) && !direktupdate::StartPruefung()) { ::Sleep(30); continue; }
 
         ImGui_ImplOpenGL2_NewFrame();
         ImGui_ImplWin32_NewFrame();
@@ -463,6 +470,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         ::glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
         ::SwapBuffers(g_dc);
+        if (!imIntro) direktupdate::StartBestaetigen();
         if (!vsync) ::Sleep(10);
     }
 
@@ -493,5 +501,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     ::UnregisterClassW(wc.lpszClassName, inst);
     bilder::Ende();
     ::CoUninitialize();
+    direktupdate::Aufraeumen(true);
     return 0;
 }

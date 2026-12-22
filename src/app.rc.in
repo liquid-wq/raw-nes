@@ -8,6 +8,7 @@
 // gegen den Ort dieser Datei aufloest.
 
 1 ICON "@ASSETS_DIR@/app.ico"
+400 RCDATA "@CMAKE_BINARY_DIR@/erzeugt/update-id.txt"
 
 100 RCDATA "@ASSETS_DIR@/cores/000.RBF"
 101 RCDATA "@ASSETS_DIR@/cores/001.RBF"

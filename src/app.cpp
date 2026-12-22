@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include "direktupdate.h"
 #include "erzeugt_logo.h"
 #include "i18n.h"
 #include "ossc.h"
@@ -19,10 +20,6 @@
 #include <sstream>
 
 namespace fs = std::filesystem;
-
-#ifndef RAWNES_VERSION
-#define RAWNES_VERSION "3.1.0"
-#endif
 
 namespace {
 
@@ -213,6 +210,8 @@ void App::Starten() {
     if (userBuf_[0] && (passBuf_[0] || !cfg_.raToken.empty())) onLogin();
 
     checkForUpdate();
+    if (direktupdate::Zurueckgerollt())
+        Warnung(T("Update verfügbar"), T("Das Update konnte nicht gestartet werden. Die bisherige Version wurde wiederhergestellt."));
 
     // Erster Start (keine Konfiguration): Sprache waehlen, dann FPGA-Mapper.
     // Vorbelegt mit der Sprache von Windows.
@@ -803,7 +802,7 @@ void App::onToggleMonitor() {
     monitorBtnKey_ = "lade...";
     // Alles vom vorigen Spiel wegraeumen, bevor das neue erkannt wird. Sonst
     // bliebe z. B. die alte Achievement-Liste stehen, wenn das neue Spiel kein
-    // Set hat (F-15 Strike Eagle nach EarthBound, 05.11.2026).
+    // Set hat.
     gameStatus_.clear();
     ach_.clear();
     selectedId_ = -1;
@@ -1132,7 +1131,7 @@ void App::checkForUpdate() {
     hilfsThreads_.emplace_back([this]() {
         ::Sleep(2000);
         std::string body;
-        if (!http_get("liquid-wq.github.io", "/data/version_rawnes.txt", 8000, "RAW-NES-UpdateCheck", &body)) return;
+        if (!http_get("raw-tools.de", "/data/version_rawnes.txt", 8000, "RAW-NES-UpdateCheck", &body)) return;
         size_t a = 0;
         while (a < body.size() && (unsigned char)body[a] <= ' ') ++a;
         size_t e = a;
@@ -1142,14 +1141,49 @@ void App::checkForUpdate() {
         if (e == a || r != body.size()) return;     // nur eine Zahl
         const int remote = std::atoi(body.substr(a, e - a).c_str());
         if (remote <= RAWNES_BUILD) return;
-        Post([this, remote]() {
-            Info(T("Update verfügbar"),
-                 Fmt(T("Eine neue Version ist verfügbar (Build %1, du hast Build %2).\n\nBesuche die Support-Seite zum Download."),
-                     {i18n::Zahl(remote), i18n::Zahl(RAWNES_BUILD)}),
-                 []() { plattform::UrlOeffnen("https://liquid-wq.github.io/raw-nes/"); });
+        direktupdate::Paket paket;
+        try { paket = direktupdate::Neueste(); } catch (...) {}
+        Post([this, remote, paket]() {
+            if (paket.version.empty() || paket.version == RAWNES_VERSION) {
+                Info(T("Update verfügbar"),
+                     Fmt(T("Eine neue Version ist verfügbar, du hast %1.\n\nBesuche die Support-Seite zum Download."),
+                         {RAWNES_VERSION}),
+                     []() { plattform::UrlOeffnen("https://raw-tools.de/raw-nes/"); });
+                return;
+            }
+            Frage(T("Update verfügbar"),
+                  Fmt(T("RAW-NES %1 ist erschienen, du hast %2.\n\nJetzt aktualisieren? Das Programm startet danach neu."),
+                      {paket.version, RAWNES_VERSION}),
+                  [this, remote, paket]() { VersionWechseln([paket, remote]() { direktupdate::Vorbereiten(paket, remote); }); });
         });
     });
     NachrichtHolen();
+}
+
+// Laedt die neue Version und beendet das Programm.
+// Den Dateitausch und den Neustart uebernimmt der Helfer (direktupdate.cpp).
+void App::VersionWechseln(std::function<void()> vorbereiten) {
+    if (wechselLaeuft_ || indexLaeuft_) {
+        Info(T("Update"), T("Bitte warten, bis der laufende Vorgang beendet ist."));
+        return;
+    }
+    wechselLaeuft_ = true;
+    saveConfig();
+    appendLog(T("Update wird heruntergeladen und geprüft ..."));
+    hilfsThreads_.emplace_back([this, vorbereiten]() {
+        std::string fehler;
+        try { vorbereiten(); } catch (const std::exception& e) { fehler = e.what(); } catch (...) { fehler = "?"; }
+        Post([this, fehler]() {
+            wechselLaeuft_ = false;
+            if (fehler.empty()) {
+                ::PostMessageW((HWND)fenster_, WM_CLOSE, 0, 0);
+                return;
+            }
+            appendLog("Update: " + fehler);
+            Warnung(T("Update"),
+                T("Das Update konnte nicht vorbereitet werden. Die bisherige Version bleibt erhalten. Bitte später erneut versuchen oder das Release von der Support-Seite herunterladen."));
+        });
+    });
 }
 
 // Datei auf der Seite, z. B.:
@@ -1163,7 +1197,7 @@ void App::NachrichtHolen() {
     hilfsThreads_.emplace_back([this, gelesen]() {
         ::Sleep(2500);
         std::string body;
-        if (!http_get("liquid-wq.github.io", "/data/nachricht_rawnes.json", 8000, "RAW-NES-Nachricht", &body))
+        if (!http_get("raw-tools.de", "/data/nachricht_rawnes.json", 8000, "RAW-NES-Nachricht", &body))
             return;
         if (body.size() >= 3 && (unsigned char)body[0] == 0xEF && (unsigned char)body[1] == 0xBB &&
             (unsigned char)body[2] == 0xBF)

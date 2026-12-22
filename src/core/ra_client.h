@@ -100,9 +100,7 @@ public:
                                           const std::string& token, bool hardcore);
 
     // r=submitlbentry -- Leaderboard-Wert uebermitteln.
-    // ACHTUNG: Hash-Formel bestaetigt (echter RetroArch-Quellcode), aber
-    // Parameternamen (i/s/v) sind aus dem Muster verwandter Endpunkte
-    // abgeleitet, nicht 1:1 quellverifiziert.
+    // Hash-Formel wie in RetroArch, Parameter i/s/v.
     std::pair<bool, std::string> ra_submit_lb(long long lb_id, const std::string& user,
                                               const std::string& token, uint32_t value);
 

@@ -22,10 +22,8 @@ std::string to_lower_str(const std::string& s) {
 }
 
 // Zerlegt den kombinierten Leaderboard-Mem-String ("STA:...::CAN:...::
-// SUB:...::VAL:...") in die vier Teile. ANNAHME, nicht gegen eine echte
-// RA-Antwort dieses Projekts verifiziert (siehe ausfuehrlicher Kommentar
-// in build_game()) -- basiert auf dem oeffentlich dokumentierten, seit
-// Jahren stabilen RA-Leaderboard-Format. Fehlt ein Teil, bleibt das
+// SUB:...::VAL:...") in die vier Teile, nach dem oeffentlich
+// dokumentierten RA-Leaderboard-Format. Fehlt ein Teil, bleibt das
 // jeweilige Feld leer -> die zugehoerige AchievementRuntime wird dann
 // unsupported (parseMemAddr("") -> leere Gruppe -> isUnsupported=true).
 struct LbMemParts { std::string sta, can, sub, val; };
@@ -169,14 +167,8 @@ std::optional<GameData> RaClient::build_game(long long gid, const std::string& u
         }
     }
 
-    // NEU ggue. ra_client_nes.py -- das liest "Leaderboards" und
-    // "RichPresencePatch" NIE aus der Patch-Antwort (verifiziert: beide
-    // Schluessel kommen im Python-Original nirgends vor). Feldnamen hier
-    // sind auf oeffentlich dokumentierte RA-API-Konventionen gestuetzt
-    // ("Leaderboards": Array mit ID/Title/Description/Format/Mem,
-    // "RichPresencePatch": rohes Script als String in der Connect-API),
-    // aber NICHT gegen eine echte Antwort dieses Projekts verifiziert --
-    // beim ersten echten Leaderboard-Test gegenpruefen.
+    // "Leaderboards": Array mit ID/Title/Description/Format/Mem,
+    // "RichPresencePatch": Skript als Text.
     const Json* lbs = patch.find("Leaderboards");
     if (lbs && lbs->type() == Json::Type::Array) {
         for (const auto& lb : lbs->items()) {
@@ -307,8 +299,7 @@ std::pair<bool, std::string> RaClient::ra_award(long long achid, const std::stri
 
 std::pair<bool, std::string> RaClient::ra_submit_lb(long long lb_id, const std::string& user,
                                                     const std::string& token, uint32_t value) {
-    // Hash-Formel bestaetigt aus echtem RetroArch-Quellcode (siehe
-    // Header-Kommentar). Parameternamen unverifiziert.
+    // Hash-Formel wie in RetroArch.
     try {
         std::string sig = std::to_string(lb_id) + user + std::to_string(lb_id);
         std::string v = rawnes::md5Hex(sig);

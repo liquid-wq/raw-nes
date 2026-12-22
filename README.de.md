@@ -16,7 +16,14 @@ Achievements frei, während du auf Originalhardware spielst.
 
 ---
 
-## Neu in 3.1.0
+## Neu in 3.1.1
+
+* **Update per Klick.** Neue Versionen lassen sich ab jetzt direkt aus dem
+  Programm heraus installieren.
+* **Verbesserte Achievement-Erkennung.** Einige Achievements, die bisher nicht
+  ausgelöst haben, werden jetzt richtig freigeschaltet.
+
+## 3.1.0
 
 * **Popups über das OSSC mit [RAW-BEAM](https://liquid-wq.github.io/raw-beam/).**
   Mit einem OSSC mit RAW-BEAM und einem USB-Blaster an seinem JTAG-Anschluss
