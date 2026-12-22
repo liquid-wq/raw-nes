@@ -20,8 +20,6 @@ you play on original hardware.
 
 * **Update with one click.** From now on, new versions can be installed from
   within the program.
-* **Improved achievement detection.** Some achievements that did not unlock
-  before now unlock correctly.
 
 ## 3.1.0
 

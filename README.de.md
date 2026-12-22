@@ -20,8 +20,6 @@ Achievements frei, während du auf Originalhardware spielst.
 
 * **Update per Klick.** Neue Versionen lassen sich ab jetzt direkt aus dem
   Programm heraus installieren.
-* **Verbesserte Achievement-Erkennung.** Einige Achievements, die bisher nicht
-  ausgelöst haben, werden jetzt richtig freigeschaltet.
 
 ## 3.1.0
 
