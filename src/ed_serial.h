@@ -53,18 +53,33 @@ public:
     // Leer bei jedem Fehler.
     Bytes fileReadAllNoRecover(const std::string& path, uint32_t size);
 
+    // Dateizugriff zum Einrichten der Mapper (Befehle aus Krikzz'
+    // edio/everdrive.c). Rueckgabe: 0 gut, >0 Fehlercode der Karte, <0 Leitungsfehler.
+    struct Eintrag {
+        std::string name;
+        uint32_t groesse = 0;
+        bool ordner = false;
+    };
+    int ordnerListe(const std::string& pfad, std::vector<Eintrag>& aus, int maxEintraege = 4000);
+    int ordnerAnlegen(const std::string& pfad);
+    int dateiSchreiben(const std::string& pfad, const Bytes& daten);
+    int dateiLesen(const std::string& pfad, uint32_t groesse, Bytes& aus);
+
     const std::string& portName() const { return portname_; }
 
 private:
     Bytes readUpTo(int maxLen, int timeoutMs);
     bool write(const Bytes& data);
     void clearInput();
+    int statusRaw();
+    bool liesEintrag(Eintrag& e);
     bool recover();
     Bytes memrdRaw(uint32_t addr, uint32_t length);
     void memwrRaw(uint32_t addr, const Bytes& data);
 
     std::string portname_;
     void* handle_ = nullptr;
+    unsigned schreibGrenzeMs_ = 500;
     std::mutex lock_;
 };
 

@@ -50,4 +50,18 @@ private:
     std::deque<RamMap> warte_;
 };
 
+// Laeuft die Datei, die das EverDrive als gestartet nennt? datei: iNES-Datei,
+// vektoren: NMI, Reset, IRQ des laufenden Spiels, je 2 Byte. mapper/prgShift:
+// Einstellung des EverDrive, -1 = nicht lesbar.
+// Die Reset-Adresse liest die Konsole beim Einschalten, die NMI-Adresse erst,
+// wenn das Spiel sie braucht; bis dahin steht dort 00 00. Dann entscheiden
+// Reset-Adresse, Mapper und PRG-Groesse, die alle sofort feststehen.
+bool dateiLaeuft(const std::vector<uint8_t>& datei, const std::vector<uint8_t>& vektoren, int mapper, int prgShift);
+
+// Datei und laufendes Spiel passen nicht zusammen: hoechstens viermal pruefen,
+// bevor nach der Datei gefragt wird.
+inline bool nochmalErkennen(bool dateiPasstNicht, bool gefunden, int versuche) {
+    return dateiPasstNicht && !gefunden && versuche < 4;
+}
+
 }  // namespace rawnes

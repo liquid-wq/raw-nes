@@ -16,7 +16,22 @@ you play on original hardware.
 
 ---
 
-## What's new in 3.1.1
+## What's new in 3.2.0
+
+* **Achievement popups right in the NES picture.** Your unlocks now appear in
+  the game picture itself, on any TV and without an extra device. When a game
+  starts, a short note shows its name and your progress.
+* **Your choice.** Show popups in the NES picture, via an OSSC with RAW-BEAM,
+  or turn them off. RAW-NES asks once at the first start, and you can change
+  it at any time under Options &rarr; Popup.
+* **Setup over USB.** The SD card stays in the EverDrive while RAW-NES sets up
+  the FPGA cores. Your original files are backed up first and can be restored
+  from the Options menu. A card reader works as well.
+
+The popup in the NES picture needs the FPGA cores of this version. RAW-NES
+offers to set them up when you choose it.
+
+## 3.1.1
 
 * **Update with one click.** From now on, new versions can be installed from
   within the program.
@@ -26,7 +41,7 @@ you play on original hardware.
 * **Popups via the OSSC with [RAW-BEAM](https://liquid-wq.github.io/raw-beam/).**
   With an OSSC running RAW-BEAM and a USB-Blaster on its JTAG port, your
   achievements also appear right in the OSSC picture while you play. Turn it
-  on under Options &rarr; Popup &rarr; "Enable popup via the OSSC (RAW-BEAM)".
+  on under Options &rarr; Popup &rarr; "Via the OSSC (RAW-BEAM)".
 * **Achievement list on the TV.** Press OK on the OSSC remote and the list of
   the current game opens on top of the picture. Scroll through it, open the
   details, BACK closes it.
@@ -63,7 +78,7 @@ you play on original hardware.
 * EverDrive N8 PRO with a USB cable to the PC
 * Windows 64-bit
 * A RetroAchievements account
-* Optional, for popups on the TV: an OSSC with the
+* Optional, for popups via the OSSC: an OSSC with the
   [RAW-BEAM](https://liquid-wq.github.io/raw-beam/) firmware and a USB-Blaster
   on its JTAG port (driver libusb-win32, e.g. installed with Zadig)
 
@@ -72,11 +87,13 @@ you play on original hardware.
 ## Getting started
 
 1. Download the release and unpack it.
-2. Start `raw-nes.exe`. The first-run setup asks for your language and
-   installs the FPGA cores onto the EverDrive SD card.
-3. Log in to RetroAchievements.
-4. Put the SD card back into the EverDrive and start a game from the
-   EverDrive menu. RAW-NES detects it and starts monitoring.
+2. Connect the EverDrive to the PC by USB, switch the console on and leave it
+   in the EverDrive menu.
+3. Start `raw-nes.exe`. The first-run setup asks for your language and
+   installs the FPGA cores onto the SD card in the EverDrive.
+4. Switch the console off and on once, then log in to RetroAchievements.
+5. Start a game from the EverDrive menu. RAW-NES detects it and starts
+   monitoring.
 
 Supported mappers include NROM, UxROM, CNROM and AxROM, MMC1 and MMC3,
 MMC5, the Konami VRC family and a number of further mappers.

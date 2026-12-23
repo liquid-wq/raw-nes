@@ -18,6 +18,8 @@
 #include "RomIndex.h"
 #include "Plausibel.h"
 #include "ed_serial.h"
+#include "mapper_usb.h"
+#include "nes_popup.h"
 #include "ra_client.h"
 #include "rawnes_addr.h"
 
@@ -52,8 +54,21 @@ public:
     void continueWithChosenRom(const std::string& hexKey, const std::string& source);
     void diagnoseAchievement(long long achievementId);
 
+    // FPGA-Mapper ueber USB. `fertig` laeuft im Worker-Thread. Geschrieben wird
+    // nur bei eingeschalteter Konsole und nicht, waehrend ein Spiel laeuft.
+    enum class MapperAufgabe { Pruefen, Einrichten, Zurueckholen };
+    enum class MapperLage { Gut, KeineVerbindung, KonsoleAus, SpielLaeuft };
+    struct MapperBericht {
+        MapperLage lage = MapperLage::Gut;
+        rawnes::MapperBefund befund;
+        rawnes::MapperErgebnis ergebnis;
+    };
+    void mapperUsb(MapperAufgabe aufgabe, std::shared_ptr<const rawnes::KernSatz> kerne,
+                   std::vector<std::string> dateien, std::function<void(const MapperBericht&)> fertig);
+
     // Direkt, nicht ueber die Warteschlange: setzt nur das atomare Flag.
     void stop();
+    void popupImNesBild(bool an) { nesPopup_.an(an); }
 
     // --- Rueckrufe (werden im Worker-Thread aufgerufen) -------------------
     std::function<void(const std::string&)> log;
@@ -91,6 +106,9 @@ private:
     void run();
     void runPendingDiagnose();
     void pruefeLeerlauf();
+    int leseZustand();          // 1 EverDrive-Menue, 2 Spiel laeuft, 3 Konsole aus
+    MapperBericht doMapperUsb(MapperAufgabe aufgabe, const rawnes::KernSatz& kerne,
+                              const std::vector<std::string>& dateien);
     int leerlaufZustand_ = 0;   // 0 unbekannt, 1 EverDrive-Menue, 2 Spiel laeuft, 3 Konsole aus
 
     // Rumpf der oeffentlichen Auftraege, im Worker-Thread.
@@ -138,6 +156,7 @@ private:
     void ringAus();
     bool leseRingBild(uint8_t f, rawnes::RamMap& ram);
     static constexpr int kRingBuild = 12;
+    bool dateiPasstNicht_ = false;      // letzte Erkennung: Datei gehoert nicht zum Spiel
     static constexpr uint32_t kRingGenOffset  = 0x0820;   // lesen: Bildnummer; schreiben: Steuerung
     static constexpr uint32_t kRingCtrlOffset = 0x0820;
     static constexpr uint32_t kRingCntOffset  = 0x0821;
@@ -147,6 +166,11 @@ private:
     static constexpr uint32_t kRingBufOffset  = 0x6000;
     static constexpr uint8_t  kRingAbschnitte = 16;
     static constexpr size_t   kRingMaxAdressen = 252;
+    // Einblendung im NES-Bild (src/zusatz/nes_popup.h).
+    void nesPopupBeginn();
+    nes_popup::Popup nesPopup_;
+    std::atomic<int> nichtGebucht_{0};          // Buchungen laufen in eigenen Threads
+    Clock::time_point spielSeit_ = Clock::now();
     bool ringAktiv_ = false;
     uint8_t ringGen_ = 0;
     std::vector<uint16_t> ringAddrs_;

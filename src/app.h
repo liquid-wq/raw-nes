@@ -81,7 +81,7 @@ private:
 
     // Eigene modale Dialoge (QMessageBox, QInputDialog, Bestaetigung).
     struct Dialog {
-        enum class Art { Info, Warnung, Fehler, Frage, Auswahl, Textfeld, Katze, Nachricht, Ersteinrichtung };
+        enum class Art { Info, Warnung, Fehler, Frage, Auswahl, Textfeld, Katze, Nachricht, Ersteinrichtung, Arbeit, PopupWahl };
         Art art = Art::Info;
         std::string titel, text;
         std::string textEn, link;   // Nachricht: englische Fassung, optionaler Link
@@ -108,6 +108,8 @@ private:
     void VersionWechseln(std::function<void()> vorbereiten);
     bool wechselLaeuft_ = false;
     void ZeigeAbschluss();     // Schlussfenster der Ersteinrichtung
+    void ZeigePopupWahl(bool nachUpdate);   // einmalig: wo Popups erscheinen sollen
+    void PopupWaehlen(bool nes, bool ueberOssc);
     bool mapperSpaeter_ = false;        // Ersteinrichtung: Mapper uebersprungen
     bool abschlussNachIndex_ = false;   // Abschluss erst, wenn der Index fertig ist
     void NachrichtHolen();
@@ -135,6 +137,21 @@ private:
     void doInstall(const std::string& mapsDir, const std::vector<std::string>& files);
     void onRestoreClicked();
     void restoreMitMaps(const std::string& maps);
+    // Mapper ueber USB, die SD-Karte bleibt im EverDrive. Ohne EverDrive am USB
+    // (oder ohne EDN8 auf dessen Karte) gilt der Weg ueber das Laufwerk.
+    void checkCoresLaufwerk(bool aktiv, bool direkt);
+    void restoreLaufwerk();
+    void mapperUsbPruefen(bool zurueck, bool direkt);
+    void mapperUsbSchreiben(bool zurueck, const std::vector<std::string>& dateien);
+    bool mapperLageGut(const std::string& titel, MonitorWorker::MapperLage lage);
+    std::shared_ptr<const rawnes::KernSatz> kernSatz();
+    void ArbeitBeginn(const std::string& titel, const std::string& text);
+    void ArbeitEnde(std::function<void()> danach);
+    bool mapperUsbLaeuft_ = false;      // solange startet kein Monitor
+    bool arbeitFertig_ = false;
+    std::function<void()> arbeitDanach_;
+    bool einrichtungErneut_ = false;    // Ersteinrichtung: zurueck zum Mapper-Schritt
+    bool mapperPerUsb_ = false;         // Ersteinrichtung: Karte blieb im EverDrive
 
     // ---------------- Dialoge ----------------
     void Info(const std::string& titel, const std::string& text, std::function<void()> ok = nullptr);

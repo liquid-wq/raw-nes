@@ -1,6 +1,8 @@
 #include "fpga_installer.h"
 #include "Md5.h"
+#include "mapper_usb.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -19,50 +21,75 @@ std::string fileHash(const std::string& path) {
     return md5Hex(data);
 }
 
-// std::filesystem::copy_file(..., overwrite_existing) schlaegt unter MinGW
-// reproduzierbar mit "File exists" fehl, wenn die Zieldatei bereits da ist
-// -- betraf sowohl das Installieren als auch das Wiederherstellen (dort
-// scheiterten alle fuenf .RBF gleichzeitig). Deshalb hier nicht auf das
-// overwrite-Flag verlassen: Schreibschutz entfernen, Ziel loeschen, dann
-// frisch kopieren. Gibt einen leeren String bei Erfolg zurueck, sonst den
-// Fehlertext inklusive der beteiligten Pfade.
-std::string copyOverwrite(const fs::path& von, const fs::path& nach) {
-    std::error_code ec;
+// Karte im Kartenleser. MapperUsb nennt die Dateien EDN8/MAPS/..., hier liegt
+// dieser Ordner unter mapsDir.
+class DateiKarte : public Kartenzugriff {
+public:
+    explicit DateiKarte(const std::string& mapsDir) : maps_(fs::u8path(mapsDir)) {}
 
-    if (!fs::is_regular_file(von, ec)) {
-        return "Quelle fehlt: " + von.string();
+    fs::path pfad(const std::string& p) const {
+        const std::string vorne = MapperUsb::kOrdner;
+        return p.size() > vorne.size() ? maps_ / fs::u8path(p.substr(vorne.size() + 1)) : maps_;
     }
-
-    if (fs::exists(nach, ec)) {
-        // Schreibgeschuetzte Zieldateien (auf SD-Karten nicht unueblich)
-        // wuerden sonst schon am remove() scheitern.
-        std::error_code pec;
-        fs::permissions(nach, fs::perms::owner_write, fs::perm_options::add, pec);
-        std::error_code rec;
-        fs::remove(nach, rec);
-        if (rec) {
-            return "Ziel nicht ersetzbar (" + nach.string() + "): " + rec.message();
+    int liste(const std::string& p, std::vector<Eintrag>& aus) override {
+        aus.clear();
+        std::error_code ec;
+        fs::directory_iterator it(pfad(p), ec);
+        if (ec) return 5;
+        for (; it != fs::directory_iterator(); it.increment(ec)) {
+            if (ec) return 1;
+            Eintrag e;
+            e.name = it->path().filename().u8string();
+            std::error_code ec2;
+            e.ordner = it->is_directory(ec2);
+            if (!e.ordner) e.groesse = (uint32_t)it->file_size(ec2);
+            if (ec2) return 1;
+            aus.push_back(std::move(e));
         }
+        return ec ? 1 : 0;
+    }
+    int ordnerAnlegen(const std::string& p) override {
+        std::error_code ec;
+        fs::create_directories(pfad(p), ec);
+        return fs::is_directory(pfad(p), ec) ? 0 : 1;
+    }
+    int lesen(const std::string& p, uint32_t groesse, KernDaten& aus) override {
+        std::ifstream f(pfad(p), std::ios::binary);
+        if (!f) return 4;
+        aus.resize(groesse);
+        f.read(reinterpret_cast<char*>(aus.data()), (std::streamsize)groesse);
+        aus.resize((size_t)f.gcount());
+        return f.bad() ? 1 : 0;
+    }
+    int schreiben(const std::string& p, const KernDaten& daten) override {
+        // Schreibgeschuetzte Dateien sind auf SD-Karten nicht unueblich.
+        std::error_code ec;
+        fs::permissions(pfad(p), fs::perms::owner_write, fs::perm_options::add, ec);
+        std::ofstream f(pfad(p), std::ios::binary | std::ios::trunc);
+        if (!f) return 1;
+        f.write(reinterpret_cast<const char*>(daten.data()), (std::streamsize)daten.size());
+        f.close();
+        return f ? 0 : 1;
     }
 
-    std::error_code cec;
-    fs::copy_file(von, nach, cec);
-    if (cec) {
-        return cec.message() + " (" + von.string() + " -> " + nach.string() + ")";
-    }
+private:
+    fs::path maps_;
+};
 
-    // Zeitstempel der Quelle uebernehmen -- entspricht Pythons shutil.copy2()
-    // im Original. fs::copy_file() garantiert das nicht, wodurch eine korrekt
-    // wiederhergestellte Datei im Explorer das heutige Datum zeigte und wie
-    // ein fehlgeschlagener Restore aussah. Schlaegt das fehl, ist die Datei
-    // trotzdem korrekt kopiert -- daher kein Fehler, nur ignoriert.
-    std::error_code tec;
-    auto zeit = fs::last_write_time(von, tec);
-    if (!tec) {
-        std::error_code sec;
-        fs::last_write_time(nach, zeit, sec);
+KernSatz ladeKerne(const std::string& coresDir) {
+    KernSatz satz;
+    for (const auto& f : FpgaInstaller::coreFiles()) {
+        std::ifstream i(fs::u8path(coresDir) / f, std::ios::binary);
+        if (i) satz[f] = KernDaten((std::istreambuf_iterator<char>(i)), std::istreambuf_iterator<char>());
     }
-    return {};
+    return satz;
+}
+
+// Datum uebernehmen: sonst zeigt der Explorer bei einem zurueckgeholten
+// Original das heutige Datum. Misslingt das, stimmt der Inhalt trotzdem.
+void datumWie(const fs::path& ziel, fs::file_time_type zeit) {
+    std::error_code ec;
+    fs::last_write_time(ziel, zeit, ec);
 }
 
 } // namespace
@@ -107,70 +134,64 @@ std::vector<std::string> FpgaInstaller::coresNeedInstall(const std::string& maps
 
 std::vector<std::string> FpgaInstaller::filesToBackup(
     const std::string& mapsDir, const std::vector<std::string>& files) const {
-    fs::path backup = fs::path(mapsDir) / kBackupSubdir;
+    DateiKarte karte(mapsDir);
+    const KernSatz kerne = ladeKerne(coresDir_);
     std::vector<std::string> result;
-    for (const auto& f : files) {
-        bool existsOnSd = fs::is_regular_file(fs::path(mapsDir) / f);
-        bool alreadyBackedUp = fs::is_regular_file(backup / f);
-        if (existsOnSd && !alreadyBackedUp) result.push_back(f);
-    }
+    for (const auto& f : MapperUsb(karte, kerne).pruefen().zuSichern)
+        if (std::find(files.begin(), files.end(), f) != files.end()) result.push_back(f);
     return result;
 }
 
 FpgaInstaller::InstallResult FpgaInstaller::installCores(
     const std::string& mapsDir, const std::vector<std::string>& files) {
     InstallResult res;
-    fs::path backup = fs::path(mapsDir) / kBackupSubdir;
-    std::error_code ec;
-    fs::create_directories(backup, ec);
+    DateiKarte karte(mapsDir);
+    const KernSatz kerne = ladeKerne(coresDir_);
+    const fs::path maps = fs::u8path(mapsDir);
 
-    // Sichern -- NUR wenn eine Datei da ist und noch kein Backup existiert
-    // (das erste Backup ist das echte Krikzz-Original, wird nie mit einer
-    // bereits installierten Snooper-Version überschrieben).
-    for (const auto& f : files) {
-        fs::path zielOrig = fs::path(mapsDir) / f;
-        fs::path backupZiel = backup / f;
-        if (fs::is_regular_file(zielOrig) && !fs::is_regular_file(backupZiel)) {
-            std::string err = copyOverwrite(zielOrig, backupZiel);
-            if (err.empty()) {
-                ++res.backedUp;
-            } else {
-                res.errors.push_back("Backup " + f + ": " + err);
-            }
-        }
+    std::vector<std::pair<std::string, fs::file_time_type>> daten;
+    for (const auto& f : filesToBackup(mapsDir, files)) {
+        std::error_code ec;
+        const auto zeit = fs::last_write_time(maps / f, ec);
+        if (!ec) daten.push_back({f, zeit});
     }
-
-    for (const auto& f : files) {
-        std::string err = copyOverwrite(fs::path(coresDir_) / f, fs::path(mapsDir) / f);
-        if (err.empty()) {
-            ++res.installed;
-        } else {
-            res.errors.push_back(f + ": " + err);
-        }
-    }
+    const MapperErgebnis e = MapperUsb(karte, kerne).einrichten(files);
+    res.backedUp = e.gesichert;
+    res.installed = (int)e.fertig.size();
+    res.errors = e.fehler;
+    if (e.leitungsfehler && res.errors.empty()) res.errors = files;
+    for (const auto& d : daten)
+        if (std::find(e.fertig.begin(), e.fertig.end(), d.first) != e.fertig.end())
+            datumWie(maps / kBackupSubdir / d.first, d.second);
     return res;
 }
 
 std::vector<std::string> FpgaInstaller::backedUpFilesAvailable(const std::string& mapsDir) const {
-    fs::path backup = fs::path(mapsDir) / kBackupSubdir;
-    std::vector<std::string> vorhanden;
-    for (const auto& f : coreFiles()) {
-        if (fs::is_regular_file(backup / f)) vorhanden.push_back(f);
-    }
-    return vorhanden;
+    DateiKarte karte(mapsDir);
+    const KernSatz kerne = ladeKerne(coresDir_);
+    return MapperUsb(karte, kerne).pruefen().gesichert;
+}
+
+std::vector<std::string> FpgaInstaller::restorable(const std::string& mapsDir) const {
+    DateiKarte karte(mapsDir);
+    const KernSatz kerne = ladeKerne(coresDir_);
+    return MapperUsb(karte, kerne).pruefen().zurueck;
 }
 
 FpgaInstaller::RestoreResult FpgaInstaller::restoreOriginals(
     const std::string& mapsDir, const std::vector<std::string>& files) {
     RestoreResult res;
-    fs::path backup = fs::path(mapsDir) / kBackupSubdir;
-    for (const auto& f : files) {
-        std::string err = copyOverwrite(backup / f, fs::path(mapsDir) / f);
-        if (err.empty()) {
-            ++res.restored;
-        } else {
-            res.errors.push_back(f + ": " + err);
-        }
+    DateiKarte karte(mapsDir);
+    const KernSatz kerne = ladeKerne(coresDir_);
+    const fs::path maps = fs::u8path(mapsDir);
+    const MapperErgebnis e = MapperUsb(karte, kerne).zurueckholen(files);
+    res.restored = (int)e.fertig.size();
+    res.errors = e.fehler;
+    if (e.leitungsfehler && res.errors.empty()) res.errors = files;
+    for (const auto& f : e.fertig) {
+        std::error_code ec;
+        const auto zeit = fs::last_write_time(maps / kBackupSubdir / f, ec);
+        if (!ec) datumWie(maps / f, zeit);
     }
     return res;
 }

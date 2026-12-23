@@ -27,8 +27,8 @@ set(CMAKE_C_STANDARD 99)
 # beginnt nach dem letzten Qt-Stand (Build 46), damit keine Nummer doppelt
 # vorkommt. Steht auch im Dateinamen (rawnes_bN.exe).
 # ---------------------------------------------------------------------------
-set(BUILD_NR 61)
-set(VERSION_TEXT "3.1.1")
+set(BUILD_NR 75)
+set(VERSION_TEXT "3.2.0")
 
 set(DEPS_DIR "${CMAKE_SOURCE_DIR}/../ra_nes_deps" CACHE PATH "Ordner mit miniz/ und nlohmann/")
 set(IMGUI_DIR "${CMAKE_SOURCE_DIR}/../ra_saturn_deps/imgui" CACHE PATH "Ordner mit imgui.cpp")
@@ -72,6 +72,7 @@ set(CORE_SOURCES
     src/core/RomIndex.cpp
     src/core/ed_protocol.cpp
     src/core/fpga_installer.cpp
+    src/core/mapper_usb.cpp
     "${MINIZ_DIR}/miniz.c"
 )
 
@@ -81,6 +82,13 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/zusatz/ossc.cpp")
     set(OSSC_SOURCE src/zusatz/ossc.cpp)
 else()
     set(OSSC_SOURCE src/zusatz/ossc_leer.cpp)
+endif()
+
+# Einblendung im NES-Bild: ebenso, ohne src/zusatz/nes_popup.cpp der Platzhalter.
+if(EXISTS "${CMAKE_SOURCE_DIR}/src/zusatz/nes_popup.cpp")
+    set(NES_POPUP_SOURCE src/zusatz/nes_popup.cpp src/zusatz/im_spiel.cpp)
+else()
+    set(NES_POPUP_SOURCE src/zusatz/nes_popup_leer.cpp)
 endif()
 
 add_executable(rawnes WIN32
@@ -98,6 +106,7 @@ add_executable(rawnes WIN32
     src/einstellungen.cpp
     src/plattform.cpp
     ${OSSC_SOURCE}
+    ${NES_POPUP_SOURCE}
     ${CORE_SOURCES}
     ${IMGUI_SOURCES}
 )

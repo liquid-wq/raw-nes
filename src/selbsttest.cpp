@@ -12,15 +12,18 @@
 #include "ed_protocol.h"
 #include "fpga_installer.h"
 #include "json.h"
+#include "mapper_usb.h"
 #include "ra_cache.h"
 #include "ra_client.h"
 
 #include "miniz.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -98,6 +101,25 @@ int main() {
         Pruefe(rawnes::everDriveMenue(gesperrt), "ohne Freigabe-Bit = EverDrive-Menue");
         Pruefe(!rawnes::everDriveMenue(hoch), "Mapper 511 ist nicht 255");
         Pruefe(!rawnes::everDriveMenue({0xFF, 0x03}), "unvollstaendig gelesen = unbekannt, kein Abbruch");
+    // Gestartete Datei und laufendes Spiel vergleichen
+    {
+        std::vector<uint8_t> d(16 + 256 * 1024, 0xEA);   // Mapper 5, 256 KB PRG
+        d[4] = 16; d[5] = 16; d[6] = 0x50; d[7] = 0x00;
+        const uint8_t v[6] = {0x5F, 0xE1, 0x00, 0xE0, 0x90, 0xE2};
+        for (int i = 0; i < 6; ++i) d[d.size() - 6 + i] = v[i];
+        Pruefe(rawnes::dateiLaeuft(d, {0x5F, 0xE1, 0x00, 0xE0, 0x90, 0xE2}, 5, 5), "Spiel laeuft: Datei erkannt");
+        Pruefe(rawnes::dateiLaeuft(d, {0x00, 0x00, 0x00, 0xE0, 0x00, 0x00}, 5, 5), "direkt nach dem Start: Datei erkannt");
+        Pruefe(!rawnes::dateiLaeuft(d, {0x00, 0x00, 0x00, 0xE0, 0x00, 0x00}, 4, 5), "anderer Mapper = andere Datei");
+        Pruefe(!rawnes::dateiLaeuft(d, {0x00, 0x00, 0x00, 0xE0, 0x00, 0x00}, 5, 4), "andere Groesse = andere Datei");
+        Pruefe(!rawnes::dateiLaeuft(d, {0x00, 0x00, 0x40, 0xFF, 0x00, 0x00}, 5, 5), "andere Reset-Adresse = andere Datei");
+        Pruefe(!rawnes::dateiLaeuft(d, {0x11, 0xC0, 0x00, 0xE0, 0x00, 0x00}, 5, 5), "andere NMI-Adresse = andere Datei");
+        Pruefe(!rawnes::dateiLaeuft(d, {0x00, 0x00, 0x00, 0xE0, 0x00, 0x00}, -1, -1), "Einstellung nicht lesbar = weiter pruefen");
+        Pruefe(!rawnes::dateiLaeuft(d, {0, 0, 0, 0, 0, 0}, 5, 5), "noch nichts gelesen = weiter pruefen");
+    }
+    Pruefe(rawnes::nochmalErkennen(true, false, 1), "passt nicht = erst noch einmal pruefen");
+    Pruefe(!rawnes::nochmalErkennen(true, false, 4), "nach vier Versuchen nach der Datei fragen");
+    Pruefe(!rawnes::nochmalErkennen(true, true, 1), "Spiel gefunden = fertig");
+    Pruefe(!rawnes::nochmalErkennen(false, false, 1), "anderer Grund = sofort fragen wie bisher");
         // Die Pruefung der Build-Kennung allein haelt den Menue-Fall fuer
         // plausibel; deshalb wird zusaetzlich die Mapper-Einstellung gelesen.
         Pruefe(rawnes::unplausibelGrund(12, 12, rawnes::RamMap{{0x10, 1}, {0x11, 2}, {0x12, 3}, {0x13, 4}}).empty(),
@@ -263,7 +285,8 @@ int main() {
             fs::copy_file(kerne / f, maps / f, fs::copy_options::overwrite_existing, ec);
             Schreibe(maps / "ORIG_BACKUP" / f, std::vector<uint8_t>(100, 0x4B));  // "Krikzz"
         }
-        Schreibe(maps / "004.RBF", std::vector<uint8_t>(157649, 0x11));  // alter Stand
+        fs::remove(maps / "004.RBF", ec);
+        fs::copy_file(kerne / "001.RBF", maps / "004.RBF", fs::copy_options::overwrite_existing, ec);  // anderer Stand
 
         const std::string m = rawnes::FpgaInstaller::mapsDirFromSd((basis / "praxis").u8string());
         auto noetig = inst.coresNeedInstall(m);
@@ -276,6 +299,184 @@ int main() {
         Pruefe(inhalt.size() == 100 && inhalt[0] == 0x4B, "ORIG_BACKUP/004.RBF ist weiterhin das Original");
         Pruefe(inst.coresNeedInstall(m).empty(), "Karte danach aktuell");
         Pruefe(fs::file_size(maps / "004.RBF", ec) == fs::file_size(fs::path(RAWNES_ASSETS) / "cores" / "004.RBF", ec), "004.RBF auf der Karte ist der eingebaute Stand");
+    }
+
+    // Kartenleser: Ohne gelungene Sicherung bleibt das Original stehen.
+    std::printf("\nFPGA-Mapper, Sicherung im Kartenleser\n");
+    {
+        const fs::path kerne = fs::u8path(RAWNES_ASSETS) / "cores";
+        rawnes::FpgaInstaller inst(kerne.u8string());
+        auto karte = [&](const char* name) {
+            const fs::path m = basis / name / "EDN8" / "MAPS";
+            fs::create_directories(m, ec);
+            for (const auto& f : rawnes::FpgaInstaller::coreFiles()) {
+                std::vector<uint8_t> v(140288);
+                for (size_t i = 0; i < v.size(); ++i) v[i] = (uint8_t)(i * 7 + f[2]);
+                Schreibe(m / f, v);
+            }
+            return m;
+        };
+        auto lade = [](const fs::path& p) {
+            std::ifstream i(p, std::ios::binary);
+            return std::vector<uint8_t>((std::istreambuf_iterator<char>(i)), std::istreambuf_iterator<char>());
+        };
+        // Sicherungsordner nicht anlegbar: gleichnamige Datei im Weg
+        const fs::path m1 = karte("sperre");
+        const auto original = lade(m1 / "004.RBF");
+        Schreibe(m1 / "ORIG_BACKUP", std::vector<uint8_t>(5, 1));
+        auto r = inst.installCores(m1.u8string(), inst.coresNeedInstall(m1.u8string()));
+        Pruefe(!r.errors.empty() && r.installed == 0 && lade(m1 / "004.RBF") == original,
+               "Sicherung nicht moeglich: Original bleibt unveraendert");
+        // Halbe Sicherung aus einem abgebrochenen Lauf
+        const fs::path m2 = karte("halb");
+        fs::create_directories(m2 / "ORIG_BACKUP", ec);
+        Schreibe(m2 / "ORIG_BACKUP" / "004.RBF", std::vector<uint8_t>(original.begin(), original.begin() + 70000));
+        r = inst.installCores(m2.u8string(), inst.coresNeedInstall(m2.u8string()));
+        Pruefe(r.errors.empty() && r.installed == 5 && lade(m2 / "ORIG_BACKUP" / "004.RBF") == original,
+               "halbe Sicherung zaehlt nicht: Original vollstaendig gesichert");
+        // Eigene Mapper ohne Sicherung gelten nicht als Original
+        const fs::path m3 = karte("eigene");
+        fs::remove(m3 / "004.RBF", ec);
+        fs::copy_file(kerne / "001.RBF", m3 / "004.RBF", fs::copy_options::overwrite_existing, ec);
+        r = inst.installCores(m3.u8string(), inst.coresNeedInstall(m3.u8string()));
+        Pruefe(r.errors.empty() && r.installed == 5 && r.backedUp == 4 && !fs::exists(m3 / "ORIG_BACKUP" / "004.RBF", ec),
+               "eigener Mapper wird nicht als Original gesichert");
+        // Zurueck: Inhalt und Datum wie vorher
+        const fs::path m4 = karte("datum");
+        const auto alt = fs::last_write_time(m4 / "000.RBF", ec) - std::chrono::hours(24 * 400);
+        fs::last_write_time(m4 / "000.RBF", alt, ec);
+        const auto vorher = lade(m4 / "000.RBF");
+        inst.installCores(m4.u8string(), inst.coresNeedInstall(m4.u8string()));
+        auto rr = inst.restoreOriginals(m4.u8string(), inst.backedUpFilesAvailable(m4.u8string()));
+        const auto abstand = fs::last_write_time(m4 / "000.RBF", ec) - alt;
+        Pruefe(rr.errors.empty() && rr.restored == 5 && lade(m4 / "000.RBF") == vorher &&
+                   abstand < std::chrono::seconds(3) && abstand > -std::chrono::seconds(3),
+               "Original zurueck, Inhalt und Datum wie vorher");
+    }
+
+    // Mapper ueber USB, geprueft mit einer nachgestellten Karte.
+    std::printf("\nFPGA-Mapper ueber USB\n");
+    {
+        using rawnes::KernDaten;
+        struct Karte : rawnes::Kartenzugriff {
+            std::map<std::string, KernDaten> d;
+            bool ordner = true, sicherung = false;
+            std::string verfaelscht;      // dieser Pfad liest sich falsch zurueck
+            int abbruchNach = -1;         // so viele Schreibvorgaenge, dann Leitung weg
+            int geschrieben = 0;
+            int liste(const std::string& p, std::vector<Eintrag>& aus) override {
+                aus.clear();
+                if (!ordner || (p == rawnes::MapperUsb::kSicherung && !sicherung)) return 5;
+                for (const auto& kv : d)
+                    if (kv.first.rfind(p + "/", 0) == 0 && kv.first.find('/', p.size() + 1) == std::string::npos)
+                        aus.push_back({kv.first.substr(p.size() + 1), (uint32_t)kv.second.size(), false});
+                return 0;
+            }
+            int ordnerAnlegen(const std::string&) override { sicherung = true; return 0; }
+            int lesen(const std::string& p, uint32_t n, KernDaten& aus) override {
+                if (!d.count(p)) return 4;
+                aus = d[p];
+                if (aus.size() > n) aus.resize(n);
+                if (p == verfaelscht && geschrieben > 0) aus[0] ^= 1;
+                return 0;
+            }
+            int schreiben(const std::string& p, const KernDaten& x) override {
+                if (abbruchNach >= 0 && geschrieben >= abbruchNach) return -4;
+                ++geschrieben;
+                d[p] = x;
+                return 0;
+            }
+        };
+        const std::string M = "EDN8/MAPS/", B = "EDN8/MAPS/ORIG_BACKUP/";
+        rawnes::KernSatz kerne;
+        for (const auto& f : rawnes::FpgaInstaller::coreFiles()) {
+            std::ifstream i(fs::u8path(RAWNES_ASSETS) / "cores" / f, std::ios::binary);
+            kerne[f] = KernDaten((std::istreambuf_iterator<char>(i)), std::istreambuf_iterator<char>());
+        }
+        bool alleEigen = kerne.size() == 5;
+        for (const auto& kv : kerne) alleEigen = alleEigen && rawnes::MapperUsb::eigenerKern(kv.second);
+        Pruefe(alleEigen, "eingebaute Kerne stehen in der Liste eigener Kerne");
+
+        auto frisch = [&]() {
+            Karte k;
+            for (const auto& f : rawnes::FpgaInstaller::coreFiles()) k.d[M + f] = KernDaten(140288, (uint8_t)f[1]);
+            return k;
+        };
+        Karte k = frisch();
+        const auto vorher = k.d;
+        rawnes::MapperUsb u(k, kerne);
+        auto b = u.pruefen();
+        Pruefe(b.noetig.size() == 5 && b.zuSichern.size() == 5 && b.gesichert.empty(), "neue Karte: 5 noetig, 5 zu sichern");
+        auto e = u.einrichten(b.noetig);
+        Pruefe(e.fertig.size() == 5 && e.gesichert == 5 && e.fehler.empty() && !e.leitungsfehler, "eingerichtet und gesichert");
+        bool gleich = true;
+        for (const auto& kv : kerne)
+            gleich = gleich && k.d[M + kv.first] == kv.second && k.d[B + kv.first] == vorher.at(M + kv.first);
+        Pruefe(gleich, "Kerne und Sicherungen byte-gleich");
+        k.geschrieben = 0;
+        b = u.pruefen();
+        Pruefe(b.noetig.empty() && b.gesichert.size() == 5, "danach aktuell, 5 Originale gesichert");
+        e = u.zurueckholen(b.gesichert);
+        gleich = e.fertig.size() == 5;
+        for (const auto& kv : vorher) gleich = gleich && k.d[kv.first] == kv.second;
+        Pruefe(gleich, "Originale byte-gleich zurueck");
+        b = u.pruefen();
+        e = u.einrichten(b.noetig);
+        Pruefe(b.zuSichern.empty() && e.fertig.size() == 5 && e.gesichert == 0, "erneut eingerichtet, Sicherung unveraendert");
+
+        // Eigene Kerne ohne Sicherung: nie als Original sichern oder zurueckholen.
+        Karte alt;
+        for (const auto& kv : kerne) alt.d[M + kv.first] = kerne.at(kv.first == "000.RBF" ? "001.RBF" : "000.RBF");
+        rawnes::MapperUsb ua(alt, kerne);
+        b = ua.pruefen();
+        e = ua.einrichten(b.noetig);
+        Pruefe(b.noetig.size() == 5 && b.zuSichern.empty() && e.fertig.size() == 5 && e.gesichert == 0,
+               "fremde Version eigener Kerne: ersetzt, nicht gesichert");
+        alt.sicherung = true;
+        for (const auto& kv : kerne) alt.d[B + kv.first] = kv.second;
+        alt.d[M + "004.RBF"] = KernDaten(137747, 0x22);   // gleiche Groesse wie ein eigener Kern, anderer Inhalt
+        b = ua.pruefen();
+        Pruefe(b.gesichert.empty(), "eigene Kerne in ORIG_BACKUP gelten nicht als Originale");
+        Pruefe(b.zuSichern == std::vector<std::string>{"004.RBF"}, "Original mit gleicher Groesse wird erkannt");
+
+        // Sicherung laesst sich nicht bestaetigen: Original bleibt stehen.
+        Karte s = frisch();
+        s.verfaelscht = B + "001.RBF";
+        rawnes::MapperUsb us(s, kerne);
+        e = us.einrichten(rawnes::FpgaInstaller::coreFiles());
+        Pruefe(e.fehler == std::vector<std::string>{"001.RBF"} && s.d[M + "001.RBF"] == vorher.at(M + "001.RBF"),
+               "Sicherung fehlerhaft: Original bleibt unveraendert");
+        // Falsch zurueckgelesener Kern wird gemeldet.
+        Karte f = frisch();
+        f.verfaelscht = M + "004.RBF";
+        rawnes::MapperUsb uf(f, kerne);
+        e = uf.einrichten({"004.RBF"});
+        Pruefe(e.fertig.empty() && e.fehler.size() == 1, "abweichender Kern wird als Fehler gemeldet");
+        // Leitung bricht ab: melden, Wiederholung heilt.
+        Karte l = frisch();
+        l.abbruchNach = 3;
+        rawnes::MapperUsb ul(l, kerne);
+        e = ul.einrichten(rawnes::FpgaInstaller::coreFiles());
+        Pruefe(e.leitungsfehler && e.fertig.size() == 1, "Abbruch wird gemeldet");
+        l.abbruchNach = -1;
+        b = ul.pruefen();
+        e = ul.einrichten(b.noetig);
+        gleich = b.noetig.size() == 4 && e.fehler.empty();
+        for (const auto& kv : kerne) gleich = gleich && l.d[M + kv.first] == kv.second && l.d[B + kv.first] == vorher.at(M + kv.first);
+        Pruefe(gleich, "Wiederholung nach Abbruch: alles richtig");
+        // Beschaedigte Sicherung: beim naechsten Mal neu sichern, die alte bleibt daneben.
+        Karte w = frisch();
+        w.sicherung = true;
+        w.d[B + "005.RBF"] = KernDaten(140288, 0x77);
+        rawnes::MapperUsb uw(w, kerne);
+        e = uw.einrichten(uw.pruefen().noetig);
+        Pruefe(e.fehler.empty() && w.d[B + "005.RBF"] == vorher.at(M + "005.RBF") &&
+                   w.d[B + "005_OL1.RBF"] == KernDaten(140288, 0x77),
+               "beschaedigte Sicherung wird ersetzt, die alte bleibt daneben");
+        Karte o;
+        o.ordner = false;
+        rawnes::MapperUsb uo(o, kerne);
+        Pruefe(uo.pruefen().keinOrdner, "Karte ohne EDN8 wird erkannt");
     }
 
     fs::remove_all(basis, ec);

@@ -37,15 +37,18 @@ public:
     struct InstallResult {
         int backedUp = 0;
         int installed = 0;
-        std::vector<std::string> errors; // "Dateiname: Fehlertext"
+        std::vector<std::string> errors; // Dateinamen
     };
-    // Sichert zuerst (nur falls noch kein Backup existiert -- das erste
-    // Backup ist das echte Krikzz-Original, wird nie überschrieben),
-    // kopiert dann die neuen Dateien aus coresDir auf die SD.
+    // Regeln wie ueber USB (mapper_usb.h): Original sichern und
+    // zuruecklesen, erst dann ersetzen. Ohne gelungene Sicherung bleibt die
+    // Datei unveraendert.
     InstallResult installCores(const std::string& mapsDir, const std::vector<std::string>& files);
 
     // Welche Backup-Dateien sind tatsächlich vorhanden (wiederherstellbar)?
     std::vector<std::string> backedUpFilesAvailable(const std::string& mapsDir) const;
+
+    // Davon: auf der Karte liegt gerade nicht das Original.
+    std::vector<std::string> restorable(const std::string& mapsDir) const;
 
     struct RestoreResult {
         int restored = 0;

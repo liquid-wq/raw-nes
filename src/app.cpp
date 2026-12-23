@@ -3,6 +3,7 @@
 #include "direktupdate.h"
 #include "erzeugt_logo.h"
 #include "i18n.h"
+#include "nes_popup.h"
 #include "ossc.h"
 #include "plattform.h"
 #include "popup.h"
@@ -233,6 +234,8 @@ void App::Starten() {
         d.nummer = ++dialogNummer_;
         dialoge_.push_front(std::move(d));
         startCheckErledigt_ = true;   // die stille Mapper-Pruefung uebernimmt die Ersteinrichtung
+    } else {
+        ZeigePopupWahl(true);
     }
 
     startMs_ = JetztMs();
@@ -447,7 +450,7 @@ void App::verdrahteWorker() {
                 ossc::status("EverDrive N8 PRO connected", "Waiting for a game", true);
             leerlauf_ = zustand;
             if (zustand == 1 || zustand == 3) autoPause_ = false;   // Spiel verlassen: das naechste startet von selbst
-            if (monitoring_) return;
+            if (monitoring_ || mapperUsbLaeuft_) return;
             if (zustand == 2 && !autoPause_ && !token_.empty()) {
                 onToggleMonitor();                    // Spiel laeuft: Monitor von selbst starten
                 return;
@@ -766,7 +769,7 @@ void App::onReconnect() {
 // steckt, und dann still verbinden. Nur dieser Anschluss wird angefasst --
 // fremde (z. B. Bluetooth) koennen beim Oeffnen lange haengen.
 void App::autoVerbindenPruefen() {
-    if (connected_ || monitoring_ || autoVerbinden_ || startNachVerbinden_ || !worker_) return;
+    if (mapperUsbLaeuft_ || connected_ || monitoring_ || autoVerbinden_ || startNachVerbinden_ || !worker_) return;
     const long long jetzt = JetztMs();
     if (jetzt < naechsteVerbindungMs_ || jetzt - startMs_ < 1500) return;
     naechsteVerbindungMs_ = jetzt + 2000;
@@ -779,6 +782,7 @@ void App::autoVerbindenPruefen() {
 }
 
 void App::onToggleMonitor() {
+    if (mapperUsbLaeuft_) return;
     if (monitoring_) {
         // stop() direkt: setzt nur das Flag, die Poll-Schleife sieht es sofort.
         worker_->stop();
@@ -964,7 +968,175 @@ std::pair<std::string, std::string> App::resolveMapsDir(const std::string& picke
     return {"", picked};
 }
 
+// ---------------- Mapper ueber USB ----------------
+
+namespace {
+bool EverDriveAmUsb() {
+    for (const auto& p : availableSerialPorts())
+        if (p.hatKennung && p.vid == 0x38DF && p.pid == 0x0017) return true;
+    return false;
+}
+}  // namespace
+
+std::shared_ptr<const rawnes::KernSatz> App::kernSatz() {
+    auto satz = std::make_shared<rawnes::KernSatz>();
+    const auto& files = rawnes::FpgaInstaller::coreFiles();
+    for (size_t i = 0; i < files.size(); ++i) {
+        const void* d = nullptr;
+        size_t n = 0;
+        if (!bilder::Ressource(kKernRessource + (int)i, &d, &n)) continue;
+        const uint8_t* b = static_cast<const uint8_t*>(d);
+        (*satz)[files[i]] = rawnes::KernDaten(b, b + n);
+    }
+    return satz;
+}
+
+void App::ArbeitBeginn(const std::string& titel, const std::string& text) {
+    mapperUsbLaeuft_ = true;
+    arbeitFertig_ = false;
+    arbeitDanach_ = nullptr;
+    Dialog d;
+    d.art = Dialog::Art::Arbeit;
+    d.titel = titel;
+    d.text = text;
+    d.nummer = ++dialogNummer_;
+    dialoge_.push_back(std::move(d));
+}
+
+void App::ArbeitEnde(std::function<void()> danach) {
+    mapperUsbLaeuft_ = false;
+    arbeitDanach_ = std::move(danach);
+    arbeitFertig_ = true;
+}
+
+bool App::mapperLageGut(const std::string& titel, MonitorWorker::MapperLage lage) {
+    using L = MonitorWorker::MapperLage;
+    if (lage == L::Gut) return true;
+    einrichtungErneut_ = true;
+    if (lage == L::SpielLaeuft)
+        Info(titel, T("Auf der Konsole läuft gerade ein Spiel. Bitte Reset drücken, bis das EverDrive-Menü erscheint, und dann erneut versuchen."));
+    else if (lage == L::KonsoleAus)
+        Info(titel, T("Die Konsole ist aus. Bitte einschalten, im EverDrive-Menü lassen und erneut versuchen."));
+    else
+        Warnung(titel, T("Das EverDrive antwortet nicht. Ist noch ein anderes Programm damit verbunden? Dann bitte schließen und erneut versuchen."));
+    return false;
+}
+
+void App::mapperUsbPruefen(bool zurueck, bool direkt) {
+    const std::string titel = T("FPGA-Mapper");
+    if (mapperUsbLaeuft_) return;
+    if (monitoring_) {
+        Info(titel, T("Bitte zuerst den Monitor stoppen und auf der Konsole ins EverDrive-Menü zurückgehen."));
+        return;
+    }
+    ArbeitBeginn(titel, T("SD-Karte im EverDrive wird über USB gelesen..."));
+    worker_->mapperUsb(MonitorWorker::MapperAufgabe::Pruefen, kernSatz(), {},
+                       [this, titel, zurueck, direkt](const MonitorWorker::MapperBericht& b) {
+        Post([this, titel, zurueck, direkt, b]() {
+            ArbeitEnde([this, titel, zurueck, direkt, b]() {
+                if (!mapperLageGut(titel, b.lage)) return;
+                if (b.befund.leitungsfehler) {
+                    einrichtungErneut_ = true;
+                    Warnung(titel, T("Die SD-Karte ließ sich über USB nicht lesen. Es wurde nichts geändert. Bitte das USB-Kabel kurz trennen und erneut versuchen."));
+                    return;
+                }
+                if (b.befund.keinOrdner) {   // Karte steckt nicht im EverDrive
+                    if (zurueck) restoreLaufwerk(); else checkCoresLaufwerk(true, direkt);
+                    return;
+                }
+                if (zurueck) {
+                    const auto dateien = b.befund.zurueck;
+                    if (dateien.empty()) {
+                        Info(titel, b.befund.gesichert.empty() ? T("Kein Backup vorhanden.")
+                                                               : T("Auf der SD-Karte liegen schon die Originale."));
+                        return;
+                    }
+                    Frage(titel, Fmt(T("%1 Original-Mapper wiederherstellen?"), {i18n::Zahl((long long)dateien.size())}),
+                          [this, dateien]() { mapperUsbSchreiben(true, dateien); });
+                    return;
+                }
+                const auto dateien = b.befund.noetig;
+                mapperPerUsb_ = true;
+                if (dateien.empty()) {
+                    appendLog(T("FPGA-Mapper sind aktuell.\n"));
+                    Info(titel, T("Alle Mapper sind bereits aktuell."));
+                    return;
+                }
+                std::string text = Fmt(T("Ziel: %1\n\n"), {T("SD-Karte im EverDrive (über USB)")});
+                text += Fmt(T("Diese %1 FPGA-Mapper werden installiert:\n"), {i18n::Zahl((long long)dateien.size())});
+                for (const auto& f : dateien) text += "    " + f + "\n";
+                text += "\n";
+                if (!b.befund.zuSichern.empty()) {
+                    text += T("Vorhandene Originale werden zuerst gesichert (nach ORIG_BACKUP):\n");
+                    for (const auto& f : b.befund.zuSichern) text += "    " + f + "\n";
+                    text += std::string("\n") + T("Über \"Originale wiederherstellen\" jederzeit rückgängig zu machen.\n");
+                } else {
+                    text += T("Kein neues Backup nötig (bereits vorhanden oder Dateien fehlten auf der SD).\n");
+                }
+                text += std::string("\n") + T("Jetzt installieren?");
+                Dialog d;
+                d.art = Dialog::Art::Textfeld;
+                d.titel = titel;
+                d.text = text;
+                d.ja = [this, dateien]() { mapperUsbSchreiben(false, dateien); };
+                d.nein = [this]() {
+                    einrichtungErneut_ = true;
+                    appendLog(T("FPGA-Mapper-Installation abgebrochen.\n"));
+                };
+                d.nummer = ++dialogNummer_;
+                dialoge_.push_back(std::move(d));
+            });
+        });
+    });
+}
+
+void App::mapperUsbSchreiben(bool zurueck, const std::vector<std::string>& dateien) {
+    const std::string titel = T("FPGA-Mapper");
+    if (mapperUsbLaeuft_ || monitoring_) return;
+    ArbeitBeginn(titel, T("Die Mapper werden geschrieben und geprüft. Bitte die Konsole nicht ausschalten und das USB-Kabel stecken lassen."));
+    worker_->mapperUsb(zurueck ? MonitorWorker::MapperAufgabe::Zurueckholen : MonitorWorker::MapperAufgabe::Einrichten,
+                       kernSatz(), dateien, [this, titel, zurueck](const MonitorWorker::MapperBericht& b) {
+        Post([this, titel, zurueck, b]() {
+            ArbeitEnde([this, titel, zurueck, b]() {
+                if (!mapperLageGut(titel, b.lage)) return;
+                const auto& e = b.ergebnis;
+                if (e.gesichert > 0)
+                    appendLog(Fmt(T("%1 Original-Mapper gesichert (ORIG_BACKUP).\n"), {i18n::Zahl(e.gesichert)}));
+                for (const auto& f : e.fertig)
+                    appendLog(Fmt(zurueck ? T("  Original wiederhergestellt: %1\n") : T("  FPGA-Mapper installiert: %1\n"), {f}));
+                std::string fehler;
+                for (const auto& f : e.fehler) {
+                    appendLog(Fmt(T("  FEHLER: %1\n"), {f}));
+                    fehler += f + "\n";
+                }
+                if (e.leitungsfehler || !e.fehler.empty()) {
+                    einrichtungErneut_ = true;
+                    if (e.leitungsfehler)
+                        fehler += std::string("\n") + T("Die Verbindung brach ab. Bitte das USB-Kabel kurz trennen und erneut versuchen.");
+                    Fehler(titel, Fmt(zurueck ? T("Fehler:\n%1") : T("Fehler beim Installieren:\n%1"), {fehler}));
+                    return;
+                }
+                const std::string zahl = i18n::Zahl((long long)e.fertig.size());
+                Info(titel, Fmt(zurueck ? T("%1 Original-Mapper wiederhergestellt.") : T("%1 FPGA-Mapper erfolgreich installiert."), {zahl}) +
+                                "\n\n" + T("Bitte die Konsole einmal aus- und wieder einschalten."));
+            });
+        });
+    });
+}
+
 void App::checkCores(bool aktiv, bool direkt) {
+    if (aktiv && EverDriveAmUsb()) { mapperUsbPruefen(false, direkt); return; }
+    if (aktiv && direkt) {
+        Frage(T("FPGA-Mapper"),
+              T("Kein EverDrive am USB gefunden.\n\nSteckt die SD-Karte im Kartenleser des PCs? Dann geht es auch darüber.\n\nLaufwerk jetzt auswählen?"),
+              [this]() { checkCoresLaufwerk(true, true); },
+              [this]() { einrichtungErneut_ = true; });
+        return;
+    }
+    checkCoresLaufwerk(aktiv, direkt);
+}
+
+void App::checkCoresLaufwerk(bool aktiv, bool direkt) {
     ensureCoresDir(aktiv, [this, aktiv, direkt]() {
         std::string maps;
         if (!cfg_.sdRoot.empty()) maps = rawnes::FpgaInstaller::mapsDirFromSd(cfg_.sdRoot);
@@ -1027,6 +1199,7 @@ void App::doInstall(const std::string& mapsDir, const std::vector<std::string>& 
     } else {
         text += T("Kein neues Backup nötig (bereits vorhanden oder Dateien fehlten auf der SD).\n");
     }
+    text += std::string("\n") + T("Jetzt installieren?");
 
     Dialog d;
     d.art = Dialog::Art::Textfeld;
@@ -1057,9 +1230,10 @@ void App::doInstall(const std::string& mapsDir, const std::vector<std::string>& 
 }
 
 void App::restoreMitMaps(const std::string& maps) {
-    auto vorhanden = installer_->backedUpFilesAvailable(maps);
+    auto vorhanden = installer_->restorable(maps);
     if (vorhanden.empty()) {
-        Info(T("FPGA-Mapper"), T("Kein Backup vorhanden."));
+        Info(T("FPGA-Mapper"), installer_->hasBackup(maps) ? T("Auf der SD-Karte liegen schon die Originale.")
+                                                           : T("Kein Backup vorhanden."));
         return;
     }
     Frage(T("FPGA-Mapper"),
@@ -1084,6 +1258,11 @@ void App::restoreMitMaps(const std::string& maps) {
 }
 
 void App::onRestoreClicked() {
+    if (EverDriveAmUsb()) { mapperUsbPruefen(true, false); return; }
+    restoreLaufwerk();
+}
+
+void App::restoreLaufwerk() {
     std::string maps;
     if (!cfg_.sdRoot.empty()) maps = rawnes::FpgaInstaller::mapsDirFromSd(cfg_.sdRoot);
     if (!maps.empty()) { restoreMitMaps(maps); return; }
@@ -1118,11 +1297,42 @@ void App::onRestoreClicked() {
 void App::ZeigeAbschluss() {
     Info(T("Ersteinrichtung abgeschlossen"),
          mapperSpaeter_ ? T("Ohne die FPGA-Mapper auf der SD-Karte funktioniert die Überwachung nicht. Du kannst sie jederzeit über Optionen > FPGA-Mapper einrichten nachholen. Verbinde danach das EverDrive per USB mit dem PC, melde dich oben an und starte ein Spiel im EverDrive-Menü.")
+         : mapperPerUsb_ ? T("Schalte die Konsole einmal aus und wieder ein. Melde dich oben mit deinem RetroAchievements-Konto an und starte ein Spiel im EverDrive-Menü. RAW-NES erkennt es und startet die Überwachung von selbst.")
                         : T("Steck die SD-Karte wieder ins EverDrive, verbinde es per USB mit dem PC und schalte die Konsole ein. Melde dich oben mit deinem RetroAchievements-Konto an und starte ein Spiel im EverDrive-Menü. RAW-NES erkennt es und startet die Überwachung von selbst."),
          [this]() {
              cfg_.einrichtungFertig = true;
              saveConfig();
+             ZeigePopupWahl(false);
          });
+}
+
+void App::ZeigePopupWahl(bool nachUpdate) {
+    if (cfg_.popupGefragt || !nes_popup::verfuegbar()) return;
+    Dialog d;
+    d.art = Dialog::Art::PopupWahl;
+    d.titel = T("Popup auf dem Fernseher (neu)");
+    d.text = T("Neu: RAW-NES zeigt Achievements jetzt direkt im Bild deines NES.\n\nWo soll das Popup erscheinen?");
+    d.gewaehlt = [this, nachUpdate](int w) {
+        cfg_.popupGefragt = true;
+        PopupWaehlen(w == 0, w == 1);
+        // Mapper aelterer Fassungen koennen nichts im NES-Bild zeigen.
+        if (w == 0 && nachUpdate)
+            Frage(T("FPGA-Mapper"),
+                  T("Für das Popup im NES-Bild braucht die SD-Karte die neuen FPGA-Mapper.\n\nVerbinde das EverDrive per USB mit dem PC, schalte die Konsole ein und lass sie im EverDrive-Menü.\n\nJetzt einrichten?"),
+                  [this]() { checkCores(true); });
+    };
+    d.nummer = ++dialogNummer_;
+    dialoge_.push_back(std::move(d));
+}
+
+void App::PopupWaehlen(bool nes, bool ueberOssc) {
+    cfg_.popupNes = nes;
+    cfg_.popupOssc = ueberOssc;
+    // Vor der Anmeldung ist der Sitzungsschluessel noch nicht uebernommen; dann
+    // die geladenen Angaben schreiben, damit er erhalten bleibt.
+    if (token_.empty()) cfg_.Speichern(configPath());
+    else saveConfig();
+    osscListe();
 }
 
 // data/version_rawnes.txt enthaelt nur die Build-Nummer. Ist sie groesser als
@@ -1191,10 +1401,13 @@ void App::VersionWechseln(std::function<void()> vorbereiten) {
 //     "ab_build": 53, "bis_build": 60 }
 // id: fuer jede neue Nachricht hochzaehlen (0 oder fehlend = keine).
 // link, ab_build, bis_build: optional. Angezeigt wird reiner Text, jede id
-// genau einmal (gemerkt in der Konfiguration, "message_read").
+// genau einmal (gemerkt in der Konfiguration, "message_read"). Beim ersten
+// Start gilt die aktuelle Nachricht als gelesen: gezeigt wird nur, was danach
+// neu erscheint.
 void App::NachrichtHolen() {
     const long long gelesen = cfg_.messageRead;
-    hilfsThreads_.emplace_back([this, gelesen]() {
+    const bool ersterStart = !cfg_.dateiDa;
+    hilfsThreads_.emplace_back([this, gelesen, ersterStart]() {
         ::Sleep(2500);
         std::string body;
         if (!http_get("raw-tools.de", "/data/nachricht_rawnes.json", 8000, "RAW-NES-Nachricht", &body))
@@ -1217,6 +1430,11 @@ void App::NachrichtHolen() {
             };
             id = zahl("id", 0);
             if (id <= 0 || id == gelesen) return;
+            if (ersterStart) {
+                // gespeichert wird es mit der Ersteinrichtung oder den Einstellungen
+                Post([this, id]() { cfg_.messageRead = id; });
+                return;
+            }
             if (RAWNES_BUILD < zahl("ab_build", 0) || RAWNES_BUILD > zahl("bis_build", 1000000)) return;
             de = text("de");
             en = text("en");
@@ -1366,6 +1584,21 @@ void App::ZeichneDialog() {
                 }
                 break;
             }
+            case Dialog::Art::Arbeit: {
+                // Laufende Aufgabe: ohne Knopf, schliesst sich selbst.
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400 * s);
+                ImGui::TextUnformatted(d.text.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::Dummy(ImVec2(0, 6 * s));
+                ImGui::ProgressBar(-1.0f * (float)ImGui::GetTime(), ImVec2(400 * s, 6 * s), "");
+                if (arbeitFertig_) {
+                    arbeitFertig_ = false;
+                    danach = std::move(arbeitDanach_);
+                    arbeitDanach_ = nullptr;
+                    schliessen = true;
+                }
+                break;
+            }
             case Dialog::Art::Auswahl: {
                 // QInputDialog::getItem: Text, Auswahlliste, OK/Abbrechen.
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 460 * s);
@@ -1389,6 +1622,38 @@ void App::ZeichneDialog() {
                     schliessen = true;
                 }
                 if (r == 2 || ImGui::IsKeyPressed(ImGuiKey_Escape)) { danach = d.nein; schliessen = true; }
+                break;
+            }
+            case Dialog::Art::PopupWahl: {
+                const float breit = 440 * s;
+                auto Zeile = [&](const char* text) {
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + breit);
+                    ImGui::PushStyleColor(ImGuiCol_Text, V(kTextMuted));
+                    ImGui::TextUnformatted(text);
+                    ImGui::PopStyleColor();
+                    ImGui::PopTextWrapPos();
+                };
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + breit);
+                ImGui::TextUnformatted(d.text.c_str());
+                ImGui::PopTextWrapPos();
+                int w = -1;
+                auto Wahl = [&](int nr, const char* name, const char* dazu) {
+                    ImGui::Dummy(ImVec2(0, 6 * s));
+                    if (ImGui::Button(name, ImVec2(breit, 32 * s))) w = nr;
+                    Zeile(dazu);
+                };
+                Wahl(0, T("Im NES-Bild (neu)"), T("Direkt im Spielbild auf dem Fernseher, ohne Zusatzgerät. Braucht die aktuellen FPGA-Mapper."));
+                if (ossc::verfuegbar())
+                    Wahl(1, T("Über OSSC (RAW-BEAM)"), T("Braucht ein OSSC mit RAW-BEAM-Firmware und einen USB-Blaster."));
+                Wahl(2, T("Aus"), T("Kein Popup auf dem Fernseher. Achievements zählen trotzdem."));
+                ImGui::Dummy(ImVec2(0, 6 * s));
+                ImGui::Separator();
+                Zeile(T("Das lässt sich jederzeit unter Optionen > Popup ändern."));
+                if (w >= 0) {
+                    auto cb = d.gewaehlt;
+                    danach = [cb, w]() { if (cb) cb(w); };
+                    schliessen = true;
+                }
                 break;
             }
             case Dialog::Art::Textfeld: {
@@ -1441,6 +1706,9 @@ void App::ZeichneDialog() {
                         saveConfig();
                         d.schritt = 1;
                     }
+                } else if (d.schritt == 2 && einrichtungErneut_) {
+                    einrichtungErneut_ = false;   // Mapper-Schritt noch einmal anbieten
+                    d.schritt = 1;
                 } else if (d.schritt == 1) {
                     // Schritt 1: FPGA-Mapper. "jetzt" oeffnet sofort die
                     // Laufwerkswahl; die Bestaetigung der Mapper kommt vor dem
@@ -1448,15 +1716,13 @@ void App::ZeichneDialog() {
                     Txt(f_.fett, 14, kRed, T("Willkommen bei RAW-NES"));
                     ImGui::Dummy(ImVec2(0, 4 * s));
                     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + breit);
-                    ImGui::TextUnformatted(T("Damit Achievements funktionieren, müssen die FPGA-Mapper einmal auf die "
-                                             "SD-Karte des EverDrive N8 PRO.\n\n1. SD-Karte aus der Konsole nehmen\n"
-                                             "2. In den Kartenleser am PC stecken\n3. Im nächsten Fenster das Laufwerk "
-                                             "mit dem Ordner EDN8 wählen\n\nDen Rest erledigt das Programm."));
+                    ImGui::TextUnformatted(T("Damit Achievements funktionieren, müssen die FPGA-Mapper einmal auf die SD-Karte des EverDrive N8 PRO. Die Karte bleibt dabei im EverDrive.\n\n1. EverDrive per USB mit dem PC verbinden\n2. Konsole einschalten und im EverDrive-Menü lassen\n3. Unten auf den Knopf klicken\n\nDen Rest erledigt das Programm."));
                     ImGui::PopTextWrapPos();
                     ImGui::Dummy(ImVec2(0, 8 * s));
                     if (ImGui::Button(T("FPGA-Mapper jetzt einrichten"), ImVec2(breit, 0))) {
                         vorherAnzahl = dialoge_.size();
-                        checkCores(true, true);   // Laufwerkswahl sofort
+                        einrichtungErneut_ = false;
+                        checkCores(true, true);
                         d.schritt = 2;
                         vorziehen = dialoge_.size() > vorherAnzahl;
                         if (vorziehen) ImGui::CloseCurrentPopup();
@@ -1546,7 +1812,12 @@ void App::ZeichneDialog() {
 
     if (schliessen) {
         dialoge_.pop_front();
+        // Was der Rueckruf neu anlegt, gehoert zum selben Vorgang und kommt vor
+        // die uebrigen wartenden Dialoge.
+        const size_t wartend = dialoge_.size();
         if (danach) danach();
+        if (wartend > 0 && dialoge_.size() > wartend)
+            std::rotate(dialoge_.begin(), dialoge_.begin() + (long)wartend, dialoge_.end());
     }
 }
 
@@ -1694,6 +1965,7 @@ void App::Zeichnen() {
     }
     autoVerbindenPruefen();
     osscPflegen();
+    worker_->popupImNesBild(cfg_.popupNes);
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
@@ -1806,22 +2078,31 @@ void App::ZeichneOptionenMenue() {
         // erreichbar, deshalb ausdruecklich im Menue.
         if (ImGui::MenuItem(T("Original-Mapper wiederherstellen"))) onRestoreClicked();
         ImGui::Separator();
-        // Popup zusaetzlich im Bild eines OSSC (nur in Bauten mit dem OSSC-Teil)
-        if (ossc::verfuegbar() && ImGui::BeginMenu("Popup")) {
-            if (ImGui::MenuItem(T("Popup über OSSC aktivieren (RAW-BEAM)"), nullptr, cfg_.popupOssc)) {
-                cfg_.popupOssc = !cfg_.popupOssc;
-                saveConfig();
-                osscListe();
+        // Popup auf dem Fernseher: eine Wahl aus dreien (je nach Bau ohne NES- oder OSSC-Teil)
+        const bool popupMenue = nes_popup::verfuegbar() || ossc::verfuegbar();
+        if (popupMenue && ImGui::BeginMenu("Popup")) {
+            auto waehlen = [this](bool nes, bool ueberOssc) { PopupWaehlen(nes, ueberOssc); };
+            if (nes_popup::verfuegbar()) {
+                if (ImGui::MenuItem(T("Im NES-Bild (neu)"), nullptr, cfg_.popupNes)) waehlen(true, false);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", T("Direkt im Spielbild auf dem Fernseher, ohne Zusatzgerät. Braucht die aktuellen FPGA-Mapper."));
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", T("Braucht ein OSSC mit RAW-BEAM-Firmware und einen USB-Blaster."));
-            if (ImGui::MenuItem(T("Testen"), nullptr, false, cfg_.popupOssc)) ossc::testen();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("Sendet eine Probe-Einblendung an das OSSC."));
-            if (ImGui::MenuItem(T("Anleitung: so wird der USB-Blaster angeschlossen")))
-                plattform::UrlOeffnen("https://liquid-wq.github.io/raw-beam/setup.html#blaster");
+            if (ossc::verfuegbar()) {
+                if (ImGui::MenuItem(T("Über OSSC (RAW-BEAM)"), nullptr, cfg_.popupOssc)) waehlen(false, true);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", T("Braucht ein OSSC mit RAW-BEAM-Firmware und einen USB-Blaster."));
+            }
+            if (ImGui::MenuItem(T("Aus"), nullptr, !cfg_.popupNes && !cfg_.popupOssc)) waehlen(false, false);
+            if (ossc::verfuegbar()) {
+                ImGui::Separator();
+                if (ImGui::MenuItem(T("Testen"), nullptr, false, cfg_.popupOssc)) ossc::testen();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("Sendet eine Probe-Einblendung an das OSSC."));
+                if (ImGui::MenuItem(T("Anleitung: so wird der USB-Blaster angeschlossen")))
+                    plattform::UrlOeffnen("https://liquid-wq.github.io/raw-beam/setup.html#blaster");
+            }
             ImGui::EndMenu();
         }
-        if (ossc::verfuegbar()) ImGui::Separator();
+        if (popupMenue) ImGui::Separator();
         if (ImGui::BeginMenu(T("Sprache / Language"))) {
             for (const auto& sp : kSprachen)
                 if (ImGui::MenuItem(sp.name, nullptr, i18n::Sprache() == sp.kennung)) setLanguage(sp.kennung);

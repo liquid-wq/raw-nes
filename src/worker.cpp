@@ -111,6 +111,14 @@ void MonitorWorker::run() {
 // antwortet aber weiter ueber USB.
 void MonitorWorker::pruefeLeerlauf() {
     if (!ed_ || running_) return;
+    const int zustand = leseZustand();
+    if (zustand != leerlaufZustand_) {
+        leerlaufZustand_ = zustand;
+        if (leerlaufStatus) leerlaufStatus(zustand);
+    }
+}
+
+int MonitorWorker::leseZustand() {
     // Systeminfo (CMD_SYS_INF): liefert das EverDrive nur bei eingeschalteter
     // Konsole (im Menue pwr_sys=1, bei ausgeschalteter
     // Konsole keine Antwort). Bleibt sie aus, ist die alte Verbindung
@@ -122,14 +130,11 @@ void MonitorWorker::pruefeLeerlauf() {
         zustand = 1;   // 1 = EverDrive-Menue (kein Spiel mit unserem Kern)
         try {
             Bytes b = ed_->memrdNoRecover(snoopBase_ + kBuildOffset, 1);
-            if (!b.empty() && (b[0] == kFpgaBuildExpected || b[0] == 11)
+            if (!b.empty() && (b[0] == kFpgaBuildExpected || b[0] == 13 || b[0] == 11)
                 && !imEverDriveMenue(true)) zustand = 2;   // Spiel laeuft (nicht Menue im geladenen Kern)
         } catch (const std::exception&) {}
     }
-    if (zustand != leerlaufZustand_) {
-        leerlaufZustand_ = zustand;
-        if (leerlaufStatus) leerlaufStatus(zustand);
-    }
+    return zustand;
 }
 
 void MonitorWorker::runPendingDiagnose() {
@@ -176,6 +181,69 @@ void MonitorWorker::diagnoseAchievement(long long achievementId) {
     queueCv_.notify_one();
 }
 
+// ================= FPGA-Mapper ueber USB =================
+
+namespace {
+
+class KarteUsb : public rawnes::Kartenzugriff {
+public:
+    explicit KarteUsb(EdSerial& ed) : ed_(ed) {}
+    int liste(const std::string& pfad, std::vector<Eintrag>& aus) override {
+        std::vector<EdSerial::Eintrag> l;
+        const int c = ed_.ordnerListe(pfad, l);
+        aus.clear();
+        for (auto& e : l) aus.push_back({std::move(e.name), e.groesse, e.ordner});
+        return c;
+    }
+    int ordnerAnlegen(const std::string& pfad) override { return ed_.ordnerAnlegen(pfad); }
+    int lesen(const std::string& pfad, uint32_t groesse, rawnes::KernDaten& aus) override {
+        return ed_.dateiLesen(pfad, groesse, aus);
+    }
+    int schreiben(const std::string& pfad, const rawnes::KernDaten& daten) override {
+        return ed_.dateiSchreiben(pfad, daten);
+    }
+
+private:
+    EdSerial& ed_;
+};
+
+}  // namespace
+
+void MonitorWorker::mapperUsb(MapperAufgabe aufgabe, std::shared_ptr<const rawnes::KernSatz> kerne,
+                              std::vector<std::string> dateien,
+                              std::function<void(const MapperBericht&)> fertig) {
+    post([this, aufgabe, kerne, dateien, fertig]() {
+        MapperBericht b;
+        try {
+            b = doMapperUsb(aufgabe, *kerne, dateien);
+        } catch (const std::exception& e) {
+            emitLog(std::string("Fehler: ") + e.what());
+            b.lage = MapperLage::KeineVerbindung;
+        }
+        fertig(b);
+    });
+}
+
+MonitorWorker::MapperBericht MonitorWorker::doMapperUsb(MapperAufgabe aufgabe, const rawnes::KernSatz& kerne,
+                                                        const std::vector<std::string>& dateien) {
+    MapperBericht b;
+    if (!ed_) doConnect(std::string());
+    if (!ed_) { b.lage = MapperLage::KeineVerbindung; return b; }
+    const int zustand = leseZustand();
+    if (!ed_->isOpen()) { b.lage = MapperLage::KeineVerbindung; return b; }
+    if (zustand == 3) { b.lage = MapperLage::KonsoleAus; return b; }
+    if (zustand == 2) { b.lage = MapperLage::SpielLaeuft; return b; }
+
+    KarteUsb karte(*ed_);
+    rawnes::MapperUsb usb(karte, kerne);
+    switch (aufgabe) {
+        case MapperAufgabe::Pruefen: b.befund = usb.pruefen(); break;
+        case MapperAufgabe::Einrichten: b.ergebnis = usb.einrichten(dateien); break;
+        case MapperAufgabe::Zurueckholen: b.ergebnis = usb.zurueckholen(dateien); break;
+    }
+    return b;
+}
+
 void MonitorWorker::stop() {
     running_ = false;
 }
@@ -200,6 +268,7 @@ void MonitorWorker::doConnect(const std::string& preferred) {
     }
     ed_ = std::move(edPtr);
     port_ = foundPort;
+    nesPopup_.neueVerbindung();
     leerlaufZustand_ = 0;
     if (connected) connected(port_);
     emitLog(std::string(T("Verbunden auf ")) + port_ + T("."));
@@ -215,7 +284,7 @@ void MonitorWorker::doConnect(const std::string& preferred) {
             int build = b[0];
             // 0xFF und 0x00 sind Leerlaufwerte eines nicht antwortenden Busses.
             if (build == 0xFF || build == 0x00) continue;
-            if (build == kFpgaBuildExpected || build == 11) {   // 11 = aeltere Kerne ohne Bildpuffer
+            if (build == kFpgaBuildExpected || build == 13 || build == 11) {   // 11 = aeltere Kerne ohne Bildpuffer
                 if (candidate != snoopBase_) {
                     emitLog(Fmt(T("Snoop-Region liegt bei 0x%1 (nicht 0x%2)."),
                                 {i18n::Hex(candidate, 7), i18n::Hex(snoopBase_, 7)}));
@@ -312,6 +381,7 @@ std::vector<rawnes::RomIndexEntry> MonitorWorker::filterByMapper(
 
 MonitorWorker::DetectResult MonitorWorker::tryAutoDetect() {
     DetectResult result;
+    dateiPasstNicht_ = false;
     if (!ed_) return result;
     if (imEverDriveMenue()) {
         // Nach "Exit Game" stehen im Mitleser noch die Werte des alten Spiels.
@@ -365,24 +435,15 @@ MonitorWorker::DetectResult MonitorWorker::tryAutoDetect() {
                     const auto t0 = Clock::now();
                     const Bytes datei = ed_->fileReadAllNoRecover(pfad, (uint32_t)groesse);
                     const auto vecDatei = datei.empty() ? std::nullopt : rawnes::vectorsFromInes(datei);
-                    // Passen die Sprungadressen (NMI + Reset) des laufenden Spiels
-                    // zu irgendeinem 8-KB-Bereich der Datei? Mapper, die den ganzen
-                    // Bereich $8000-$FFFF umschalten (AxROM, Color Dreams ...),
-                    // zeigen sie oft aus einem anderen als dem letzten Bereich
-                    // (z. B. Wizards & Warriors).
-                    bool passt = false;
-                    if (vecDatei && datei.size() >= 16) {
-                        const size_t start = 16 + ((datei[6] & 0x04) ? 512 : 0);
-                        const size_t prg = (size_t)datei[4] * 16384;
-                        for (size_t ende = 8192; !passt && ende <= prg && start + ende <= datei.size(); ende += 8192) {
-                            const uint8_t* v = &datei[start + ende - 6];
-                            passt = v[0] == vec6[0] && v[1] == vec6[1] && v[2] == vec6[2] && v[3] == vec6[3];
-                        }
-                    }
+                    const auto cfg = readMapCfg();
+                    const bool passt = vecDatei && rawnes::dateiLaeuft(datei, Bytes(vec6.begin(), vec6.end()),
+                                                                       cfg ? cfg->mapper : -1, cfg ? cfg->prgShift : -1);
                     if (!vecDatei) {
                         emitLog(T("  Gestartete Datei nicht lesbar -- es geht ohne Hash weiter."));
                     } else if (!passt) {
-                        emitLog(T("  Die gestartete Datei passt nicht zum laufenden Spiel -- es geht ohne Hash weiter."));
+                        dateiPasstNicht_ = true;
+                        emitLog(std::string(T("  Die gestartete Datei passt nicht zum laufenden Spiel -- es geht ohne Hash weiter.")) +
+                                " [" + result.hexKey + (cfg ? " | " + std::to_string(cfg->mapper) + "/" + std::to_string(cfg->prgShift) : std::string()) + "]");
                     } else {
                         result.exactMd5 = rawnes::inesMd5(datei);
                         result.resolvedSource = pfad;
@@ -561,12 +622,17 @@ void MonitorWorker::doStartMonitoring(std::shared_ptr<rawnes::RomIndexMap> romIn
         emitLog(T("Nicht verbunden -- erst mit dem EverDrive verbinden."));
         return;
     }
+    spielSeit_ = Clock::now();
     romIndex_ = std::move(romIndex);
     user_ = user;
     token_ = token;
     hardcore_ = hardcore;
 
     auto det = tryAutoDetect();
+    for (int v = 1; rawnes::nochmalErkennen(dateiPasstNicht_, det.resolvedSource || !det.ambiguous.empty(), v); ++v) {
+        ::Sleep(1000);
+        det = tryAutoDetect();
+    }
     if (det.resolvedSource) {
         emitLog(T("Automatisch erkannt -- kein Dateidialog nötig."));
         doContinueWithPath(*det.resolvedSource, det.exactMd5);
@@ -935,6 +1001,30 @@ bool MonitorWorker::richteRingEin() {
     }
 }
 
+void MonitorWorker::nesPopupBeginn() {
+    nichtGebucht_ = 0;
+    nes_popup::Zugriff z;
+    z.lesen = [this](uint32_t stelle, uint32_t laenge) { return ed_->memrd(snoopBase_ + stelle, laenge); };
+    z.schreiben = [this](uint32_t stelle, const Bytes& daten) { ed_->memwr(snoopBase_ + stelle, daten); };
+    z.spielLaeuft = [this]() {
+        return ed_->memrd(snoopBase_ + kBuildOffset, 1) == Bytes{(uint8_t)fpgaBuild_} && !imEverDriveMenue();
+    };
+    z.protokoll = [this](const std::string& s) { emitLog(s); };
+    z.jetzt = []() {
+        return (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    };
+    z.warten = [](int ms) { ::Sleep((DWORD)ms); };
+    const auto cfg = readMapCfg();
+    try {
+        nesPopup_.beginn(z, cfg ? cfg->mapper : -1, z.jetzt() - MsSeit(spielSeit_));
+    } catch (const std::exception& e) {
+        emitLog(std::string("NES-Popup: ") + e.what());
+        return;
+    }
+    const std::string stand = std::to_string(alreadyUnlocked_.size()) + "/" + std::to_string(tracked_.size()) + " unlocked";
+    nesPopup_.start(game_.name, "RAW-NES active: " + stand);
+}
+
 void MonitorWorker::ringAus() {
     if (!ringAktiv_) return;
     ringAktiv_ = false;
@@ -1229,6 +1319,8 @@ void MonitorWorker::runPollLoop() {
                             mess.flush();
                         }
                         if (unlocked) unlocked(t.info.title, t.info.points, t.info.id, hardcore_);
+                        nesPopup_.zeigen(t.info.title, "Achievement unlocked - " + std::to_string(t.info.points) +
+                                         (t.info.points == 1 ? " point" : t.info.points < 100 ? " points" : " pts"), 260);
                         if (probelauf) {
                             emitLog(Fmt(T("Achievement freigeschaltet: %1 (%2)"),
                                         {t.info.title, std::string(T("Fehler: ")) + "PROBELAUF -- nicht gebucht"}));
@@ -1236,8 +1328,9 @@ void MonitorWorker::runPollLoop() {
                             // Buchung im Hintergrund: die Abfrage laeuft weiter, sonst
                             // laeuft der Bildpuffer waehrend der Netzwerkzeit ueber.
                             imHintergrund([client = client_, logFn = log, id = t.info.id, titel = t.info.title,
-                                           user = user_, token = token_, hc = (bool)hardcore_]() {
+                                           user = user_, token = token_, hc = (bool)hardcore_, offen = &nichtGebucht_]() {
                                 auto [ok, info] = client->ra_award(id, user, token, hc);
+                                if (!ok) ++*offen;
                                 if (logFn) logFn(Fmt(T("Achievement freigeschaltet: %1 (%2)"),
                                                      {titel, ok ? std::string(T("gebucht"))
                                                                 : std::string(T("Fehler: ")) + info}));
@@ -1304,6 +1397,7 @@ void MonitorWorker::runPollLoop() {
             if (zeile == "ring=0") ringErlaubt = false;
         }
     }
+    nesPopupBeginn();   // vor dem Bildpuffer: das Messen der Bildrate dauert laenger, als er haelt
     ringAktiv_ = ringErlaubt && richteRingEin();
     if (kMessung && mess) mess << "BILDPUFFER " << (ringAktiv_ ? "an" : "aus") << "\n";
     ringBilder_ = 0;
@@ -1347,6 +1441,11 @@ void MonitorWorker::runPollLoop() {
                 }
             }
         }
+    };
+    auto popupPflegen = [&]() {
+        for (; nichtGebucht_ > 0; --nichtGebucht_)
+            nesPopup_.zeigen("Unlock not sent to RA", "See the log on your PC", 200);
+        nesPopup_.pflegen(warmedUp_);
     };
     while (running_) {
         // Diagnose-Klicks auch waehrend der Ueberwachung beantworten.
@@ -1434,6 +1533,7 @@ void MonitorWorker::runPollLoop() {
                     }
                 }
                 ringMarken();
+                popupPflegen();
                 if (kMessung && mess && MsSeit(ringBericht) >= 5000) {
                     ringBericht = Clock::now();
                     mess << MsSeit(messStart) << " RING bilder=" << ringBilder_ << " luecken=" << ringLuecken_ << "\n";
@@ -1506,6 +1606,7 @@ void MonitorWorker::runPollLoop() {
             }
 
             werteAus(ram, false, true);
+            popupPflegen();
 
             if (MsSeit(pingTimer) > kPingIntervalMs) {
                 pingImHintergrund();

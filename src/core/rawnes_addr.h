@@ -17,7 +17,7 @@ namespace RawnesAddr {
     constexpr uint32_t kBuildOffset = 0x0810;
     constexpr uint32_t kResetCtrOffset = 0x0811;
     constexpr uint32_t kSstStatusOffset = 0x0812; // Bit0=live sst.act, Bit1=sst_seen seit Reset
-    constexpr int kFpgaBuildExpected = 12;   // 12 = mit Bildpuffer (11 wird weiter angenommen, ohne Bildpuffer)
+    constexpr int kFpgaBuildExpected = 12;   // 12 = mit Bildpuffer (11 und 13 werden weiter angenommen)
 
     // ce_cfg (Live-Register-Bank, sys_cfg.sv scfg[16]). ACHTUNG: nicht mit
     // der MapConfig-Adresse 0x1800000 verwechseln -- das hier ist die

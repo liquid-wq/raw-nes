@@ -67,7 +67,7 @@ Bytes EdSerial::readUpTo(int maxLen, int timeoutMs) {
         t.ReadIntervalTimeout = MAXDWORD;
         t.ReadTotalTimeoutMultiplier = MAXDWORD;
         t.ReadTotalTimeoutConstant = (DWORD)remaining;
-        t.WriteTotalTimeoutConstant = 500;
+        t.WriteTotalTimeoutConstant = schreibGrenzeMs_;
         ::SetCommTimeouts(H(handle_), &t);
 
         uint8_t buf[4096];
@@ -364,6 +364,142 @@ Bytes EdSerial::fileReadAllNoRecover(const std::string& path, uint32_t size) {
     status();
     if (!ok) return {};
     return daten;
+}
+
+namespace {
+
+Bytes Befehl(uint8_t c) { return {0x2B, 0xD4, c, (uint8_t)(c ^ 0xFF)}; }
+void Le16(Bytes& v, uint32_t x) { v.push_back((uint8_t)x); v.push_back((uint8_t)(x >> 8)); }
+void Le32(Bytes& v, uint32_t x) { Le16(v, x & 0xFFFF); Le16(v, x >> 16); }
+void Pfad(Bytes& v, const std::string& s) { Le16(v, (uint32_t)s.size()); v.insert(v.end(), s.begin(), s.end()); }
+
+}  // namespace
+
+int EdSerial::statusRaw() {
+    if (!write(Befehl(0x10))) return -1;
+    const Bytes r = readUpTo(2, 1500);
+    if (r.size() != 2) return -1;
+    if (r[1] == 0xA5) return r[0];
+    if (r[0] == 0xA5) return r[1];
+    return -2;
+}
+
+bool EdSerial::liesEintrag(Eintrag& e) {
+    const Bytes info = readUpTo(9, 1500);
+    if (info.size() != 9) return false;
+    const Bytes nl = readUpTo(2, 1500);
+    if (nl.size() != 2) return false;
+    const int n = nl[0] | (nl[1] << 8);
+    const Bytes name = n > 0 ? readUpTo(n, 1500) : Bytes();
+    if ((int)name.size() != n) return false;
+    e.groesse = (uint32_t)info[0] | ((uint32_t)info[1] << 8) | ((uint32_t)info[2] << 16) | ((uint32_t)info[3] << 24);
+    e.ordner = (info[8] & 0x10) != 0;
+    e.name.assign(name.begin(), name.end());
+    return true;
+}
+
+int EdSerial::ordnerListe(const std::string& pfad, std::vector<Eintrag>& aus, int maxEintraege) {
+    std::lock_guard<std::mutex> lock(lock_);
+    aus.clear();
+    if (!handle_) return -1;
+    clearInput();
+    Bytes c = Befehl(0xC5);
+    c.push_back(0x00);
+    Pfad(c, pfad);
+    write(c);
+    const int st = statusRaw();
+    if (st != 0) return st;
+    write(Befehl(0xC6));
+    const Bytes r = readUpTo(2, 1500);
+    if (r.size() != 2) return -3;
+    int n = r[0] | (r[1] << 8);
+    if (n > maxEintraege) n = maxEintraege;
+    if (n == 0) return 0;
+    Bytes g = Befehl(0xC8);
+    Le16(g, 0);
+    Le16(g, (uint32_t)n);
+    Le16(g, 255);
+    write(g);
+    for (int i = 0; i < n; ++i) {
+        const Bytes e = readUpTo(1, 1500);
+        if (e.size() != 1) return -4;
+        if (e[0] != 0) return e[0];
+        Eintrag x;
+        if (!liesEintrag(x)) return -5;
+        aus.push_back(std::move(x));
+    }
+    return 0;
+}
+
+int EdSerial::ordnerAnlegen(const std::string& pfad) {
+    std::lock_guard<std::mutex> lock(lock_);
+    if (!handle_) return -1;
+    clearInput();
+    Bytes c = Befehl(0xD2);
+    Pfad(c, pfad);
+    write(c);
+    return statusRaw();
+}
+
+int EdSerial::dateiSchreiben(const std::string& pfad, const Bytes& daten) {
+    std::lock_guard<std::mutex> lock(lock_);
+    if (!handle_) return -1;
+    schreibGrenzeMs_ = 2000;
+    clearInput();
+    Bytes c = Befehl(0xC9);
+    c.push_back(0x0A);   // FA_WRITE | FA_CREATE_ALWAYS
+    Pfad(c, pfad);
+    write(c);
+    int st = statusRaw();
+    if (st == 0) {
+        Bytes w = Befehl(0xCC);
+        Le32(w, (uint32_t)daten.size());
+        write(w);
+        int fehler = 0;
+        for (size_t pos = 0; pos < daten.size(); pos += 1024) {
+            const Bytes e = readUpTo(1, 5000);
+            if (e.size() != 1) { fehler = -4; break; }
+            if (e[0] != 0) { fehler = e[0]; break; }
+            const size_t n = std::min<size_t>(1024, daten.size() - pos);
+            if (!write(Bytes(daten.begin() + (long)pos, daten.begin() + (long)(pos + n)))) { fehler = -7; break; }
+        }
+        if (fehler == 0) fehler = statusRaw();
+        write(Befehl(0xCE));
+        st = statusRaw();
+        if (fehler != 0) st = fehler;
+    }
+    schreibGrenzeMs_ = 500;
+    return st;
+}
+
+int EdSerial::dateiLesen(const std::string& pfad, uint32_t groesse, Bytes& aus) {
+    std::lock_guard<std::mutex> lock(lock_);
+    aus.clear();
+    if (!handle_) return -1;
+    clearInput();
+    Bytes c = Befehl(0xC9);
+    c.push_back(0x01);   // FA_READ
+    Pfad(c, pfad);
+    write(c);
+    int st = statusRaw();
+    if (st != 0) return st;
+    int fehler = 0;
+    aus.reserve(groesse);
+    while (aus.size() < groesse) {
+        const uint32_t n = std::min<uint32_t>(512, groesse - (uint32_t)aus.size());
+        Bytes r = Befehl(0xCA);
+        Le32(r, n);
+        write(r);
+        const Bytes e = readUpTo(1, 2000);
+        if (e.size() != 1) { fehler = -4; break; }
+        if (e[0] != 0) { fehler = e[0]; break; }
+        const Bytes teil = readUpTo((int)n, 3000);
+        if (teil.size() != n) { fehler = -6; break; }
+        aus.insert(aus.end(), teil.begin(), teil.end());
+    }
+    write(Befehl(0xCE));
+    st = statusRaw();
+    return fehler != 0 ? fehler : st;
 }
 
 Bytes EdSerial::memrdRaw(uint32_t addr, uint32_t length) {
