@@ -1,8 +1,6 @@
 // RomIndex.h -- Portierung von rom_index.py.
 //
-// .nes und .zip werden unterstuetzt (ZIP: eigener minimaler Central-
-// Directory-Parser + zlib fuer Deflate-Eintraege -- kein externer
-// Zip-Reader noetig, via miniz). .7z/.rar/.tar/.gz werden ueber eine
+// .nes und .zip werden unterstuetzt (ZIP via miniz). .7z/.rar/.tar/.gz werden ueber eine
 // extern installierte 7-Zip-EXE entpackt (7z.exe/7za.exe, per
 // Prozessaufruf -- 7-Zip kann RAR mit-entpacken, kein Extra-Tool
 // noetig). Entspricht py7zr im Python-Original (rom_index.py), das

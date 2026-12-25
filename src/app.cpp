@@ -196,7 +196,6 @@ void App::Starten() {
     {
         auto idx = rawnes::loadIndex(romIndexPath());
         if (!idx.empty()) romIndex_ = std::make_shared<rawnes::RomIndexMap>(std::move(idx));
-        updateIndexLabel();
     }
 
     // Gemerkte Mehrdeutigkeits-Entscheidungen an den Worker.
@@ -283,6 +282,7 @@ void App::verdrahteWorker() {
             connStatusKey_ = "nicht gefunden -- Konsole an? Spiel gestartet?";
             connFarbe_ = kRed;
             appendLog(reason);
+            appendLog(T("Ist es angeschlossen und die Konsole an? Dann das EverDrive N8 PRO bitte auf die neueste Firmware aktualisieren."));
             startNachVerbinden_ = false;
             monitorBtnKey_ = "Spiel erkennen & Monitor starten";
             monitorBtnEnabled_ = !token_.empty();  // Nutzer darf erneut versuchen
@@ -569,8 +569,8 @@ void App::loadConfig() {
     //
     // "cores_dir" aus der Konfiguration wird hier bewusst NICHT uebernommen:
     // Die Kerne stecken in der Exe und gelten immer. Ein Ordner, den die
-    // Qt-Fassung einmal gespeichert hat, kann veraltete Kerne enthalten (so
-    // war es mit 004.RBF im Repo). Ein eigener Ordner wird nur noch gefragt,
+    // Qt-Fassung einmal gespeichert hat, kann veraltete Kerne enthalten.
+    // Ein eigener Ordner wird nur noch gefragt,
     // wenn das Auspacken scheitert (ensureCoresDir).
 }
 
@@ -591,10 +591,6 @@ void App::setLanguage(const std::string& lang) {
     if (i18n::Sprache() == lang) return;
     i18n::SpracheSetzen(lang);
     saveConfig();
-}
-
-void App::updateIndexLabel() {
-    indexStatus_.clear();
 }
 
 void App::appendLog(const std::string& msg) {
@@ -716,47 +712,6 @@ void App::onLogin() {
     });
 }
 
-void App::onIndexRoms() {
-    const std::string dir = plattform::OrdnerWaehlen(fenster_, T("Spielordner wählen"));
-    if (dir.empty()) return;
-
-    indexLaeuft_ = true;
-    indexStatus_ = T("indexiere... 0 ROMs");
-
-    hilfsThreads_.emplace_back([this, dir]() {
-        int skipped = 0;
-        // Fortschritt: zeigt auch den aktuellen Dateinamen -- bleibt die
-        // Anzeige bei einer Datei stehen, blockiert genau die.
-        auto progress = [this](int count, const std::string& file) {
-            Post([this, count, file]() {
-                if (!file.empty())
-                    indexStatus_ = Fmt(T("indexiere... %1 ROMs — %2"), {i18n::Zahl(count), file});
-                else
-                    indexStatus_ = Fmt(T("indexiere... %1 ROMs"), {i18n::Zahl(count)});
-            });
-        };
-        auto index = rawnes::buildIndex(dir, &skipped, progress);
-        auto indexPtr = std::make_shared<rawnes::RomIndexMap>(std::move(index));
-        rawnes::saveIndex(*indexPtr, romIndexPath());
-
-        Post([this, indexPtr, skipped]() {
-            romIndex_ = indexPtr;
-            indexLaeuft_ = false;
-            updateIndexLabel();
-            appendLog(T("Indexierung abgeschlossen."));
-            if (skipped > 0) {
-                appendLog(Fmt(T("%1 Archiv(e) übersprungen -- bitte 7-Zip installieren "
-                                "(https://www.7-zip.org/), dann erneut indexieren."),
-                              {i18n::Zahl(skipped)}));
-            }
-            if (abschlussNachIndex_) {
-                abschlussNachIndex_ = false;
-                ZeigeAbschluss();
-            }
-        });
-    });
-}
-
 void App::onReconnect() {
     connPort_.clear();
     connAttempt_.clear();
@@ -773,10 +728,20 @@ void App::autoVerbindenPruefen() {
     const long long jetzt = JetztMs();
     if (jetzt < naechsteVerbindungMs_ || jetzt - startMs_ < 1500) return;
     naechsteVerbindungMs_ = jetzt + 2000;
-    bool everdrive = false;
-    for (const auto& p : availableSerialPorts())
+    bool everdrive = false, alteFirmware = false;
+    for (const auto& p : availableSerialPorts()) {
         if (p.hatKennung && p.vid == 0x38DF && p.pid == 0x0017) { everdrive = true; break; }
-    if (!everdrive) return;
+        // Kennung des N8 PRO mit aelterer Firmware; auch andere Geraete benutzen sie.
+        if (p.hatKennung && p.vid == 0x0483 && p.pid == 0x5740) alteFirmware = true;
+    }
+    if (!everdrive) {
+        static bool gemeldet = false;
+        if (alteFirmware && !gemeldet) {
+            gemeldet = true;
+            appendLog(T("Ist es angeschlossen und die Konsole an? Dann das EverDrive N8 PRO bitte auf die neueste Firmware aktualisieren."));
+        }
+        return;
+    }
     autoVerbinden_ = true;
     worker_->connectToDevice();
 }
@@ -793,7 +758,7 @@ void App::onToggleMonitor() {
         return;
     }
     // Noch nicht verbunden? Dann jetzt verbinden; der Monitor startet danach
-    // von selbst (frueher musste man ein zweites Mal klicken).
+    // von selbst.
     if (!connected_) {
         appendLog(T("Verbinde mit EverDrive..."));
         startNachVerbinden_ = true;
@@ -1128,7 +1093,7 @@ void App::checkCores(bool aktiv, bool direkt) {
     if (aktiv && EverDriveAmUsb()) { mapperUsbPruefen(false, direkt); return; }
     if (aktiv && direkt) {
         Frage(T("FPGA-Mapper"),
-              T("Kein EverDrive am USB gefunden.\n\nSteckt die SD-Karte im Kartenleser des PCs? Dann geht es auch darüber.\n\nLaufwerk jetzt auswählen?"),
+              T("Kein EverDrive am USB gefunden. Ist es angeschlossen und die Konsole an? Dann das EverDrive N8 PRO bitte auf die neueste Firmware aktualisieren.\n\nSteckt die SD-Karte im Kartenleser des PCs? Dann geht es auch darüber.\n\nLaufwerk jetzt auswählen?"),
               [this]() { checkCoresLaufwerk(true, true); },
               [this]() { einrichtungErneut_ = true; });
         return;
@@ -1310,8 +1275,8 @@ void App::ZeigePopupWahl(bool nachUpdate) {
     if (cfg_.popupGefragt || !nes_popup::verfuegbar()) return;
     Dialog d;
     d.art = Dialog::Art::PopupWahl;
-    d.titel = T("Popup auf dem Fernseher (neu)");
-    d.text = T("Neu: RAW-NES zeigt Achievements jetzt direkt im Bild deines NES.\n\nWo soll das Popup erscheinen?");
+    d.titel = T("Popup auf dem Fernseher");
+    d.text = T("Wie sollen die Achievement-Popups auf dem Fernseher angezeigt werden?");
     d.gewaehlt = [this, nachUpdate](int w) {
         cfg_.popupGefragt = true;
         PopupWaehlen(w == 0, w == 1);
@@ -1373,7 +1338,7 @@ void App::checkForUpdate() {
 // Laedt die neue Version und beendet das Programm.
 // Den Dateitausch und den Neustart uebernimmt der Helfer (direktupdate.cpp).
 void App::VersionWechseln(std::function<void()> vorbereiten) {
-    if (wechselLaeuft_ || indexLaeuft_) {
+    if (wechselLaeuft_) {
         Info(T("Update"), T("Bitte warten, bis der laufende Vorgang beendet ist."));
         return;
     }
@@ -1642,9 +1607,11 @@ void App::ZeichneDialog() {
                     if (ImGui::Button(name, ImVec2(breit, 32 * s))) w = nr;
                     Zeile(dazu);
                 };
-                Wahl(0, T("Im NES-Bild (neu)"), T("Direkt im Spielbild auf dem Fernseher, ohne Zusatzgerät. Braucht die aktuellen FPGA-Mapper."));
-                if (ossc::verfuegbar())
+                if (ossc::verfuegbar()) {
                     Wahl(1, T("Über OSSC (RAW-BEAM)"), T("Braucht ein OSSC mit RAW-BEAM-Firmware und einen USB-Blaster."));
+                    if (ImGui::TextLink(T("Anleitung"))) plattform::UrlOeffnen("https://liquid-wq.github.io/raw-beam/setup.html");
+                }
+                Wahl(0, T("Im NES-Bild (experimentell)"), T("Direkt im Spielbild auf dem Fernseher, ohne Zusatzgerät. Braucht die aktuellen FPGA-Mapper."));
                 Wahl(2, T("Aus"), T("Kein Popup auf dem Fernseher. Achievements zählen trotzdem."));
                 ImGui::Dummy(ImVec2(0, 6 * s));
                 ImGui::Separator();
@@ -2048,7 +2015,7 @@ void App::ZeichneKopf() {
     ZentriertIn(f_.fett, 11, kDark, Fmt(T("— v%1 build %2 — und immer noch nicht perfekt —"), {RAWNES_VERSION, i18n::Zahl(RAWNES_BUILD)}));
     ZentriertIn(f_.ui, 9, kDark, "\xC2\xA9 2026 Liqui");
     ZentriertIn(f_.ui, 9, kDark,
-                T("Schnellstart:  1. Anmelden   2. Spielordner einmal indexieren   3. Spiel am Gerät "
+                T("Schnellstart:  1. Anmelden   2. Spiel am Gerät "
                   "starten, dann Monitor starten"));
 
     ImGui::PopStyleVar();
@@ -2074,8 +2041,7 @@ void App::ZeichneOptionenMenue() {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6 * dpi_, 4 * dpi_));
     if (ImGui::BeginPopup("optionen_menue")) {
         if (ImGui::MenuItem(T("FPGA-Mapper einrichten"))) checkCores(true);
-        // Gegenstueck zum Einrichten -- in der Qt-Fassung zeitweise nicht
-        // erreichbar, deshalb ausdruecklich im Menue.
+        // Gegenstueck zum Einrichten: gesicherte Originale zurueckspielen.
         if (ImGui::MenuItem(T("Original-Mapper wiederherstellen"))) onRestoreClicked();
         ImGui::Separator();
         // Popup auf dem Fernseher: eine Wahl aus dreien (je nach Bau ohne NES- oder OSSC-Teil)
@@ -2083,7 +2049,7 @@ void App::ZeichneOptionenMenue() {
         if (popupMenue && ImGui::BeginMenu("Popup")) {
             auto waehlen = [this](bool nes, bool ueberOssc) { PopupWaehlen(nes, ueberOssc); };
             if (nes_popup::verfuegbar()) {
-                if (ImGui::MenuItem(T("Im NES-Bild (neu)"), nullptr, cfg_.popupNes)) waehlen(true, false);
+                if (ImGui::MenuItem(T("Im NES-Bild (experimentell)"), nullptr, cfg_.popupNes)) waehlen(true, false);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", T("Direkt im Spielbild auf dem Fernseher, ohne Zusatzgerät. Braucht die aktuellen FPGA-Mapper."));
             }
@@ -2313,26 +2279,6 @@ void App::ZeichneEverDrive() {
             OsscText(oz));
     }
 
-    // Zeile: [ROM-Sammlung indexieren...] Status
-    {
-        ImGui::BeginDisabled(indexLaeuft_);
-        if (ImGui::Button(T("ROM-Sammlung indexieren..."))) onIndexRoms();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        std::string label = indexStatus_;
-        if (label.empty()) {
-            if (!romIndex_ || romIndex_->empty()) {
-                label = T("(nicht indexiert — ROM-Auswahl per Dialog)");
-            } else {
-                long long n = 0;
-                for (auto& kv : *romIndex_) n += (long long)kv.second.size();
-                label = Fmt(T("%1 ROMs indexiert"), {i18n::Zahl(n)});
-            }
-        }
-        Txt(f_.ui, 12, kTextMuted, label);
-    }
-
     // Start-/Stopp-Knopf
     {
         ImGui::BeginDisabled(!monitorBtnEnabled_);
@@ -2447,8 +2393,7 @@ void App::ZeichneAchievements() {
     const float s = dpi_;
     GruppeBeginn("achievements", T("Achievements (Klick = Diagnose, Doppelklick = auf RetroAchievements öffnen)"));
     const float innen = gruppen_.back().innen;
-    // Die Liste selbst nimmt den freien Platz (frueher: feste ~3 Zeilen plus
-    // leere Flaeche darunter). Gescrollt wird nur INNERHALB der Liste.
+    // Die Liste selbst nimmt den freien Platz. Gescrollt wird nur INNERHALB der Liste.
     ImGui::PushStyleColor(ImGuiCol_ChildBg, V(kDark));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     ImGui::BeginChild("achliste", ImVec2(innen, listH_));

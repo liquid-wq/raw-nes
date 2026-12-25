@@ -1,8 +1,7 @@
 // ERZEUGT die Ressourcendatei -- nicht direkt bearbeiten, sondern app.rc.in.
 //
-// Alles, was die Qt-Fassung neben der Exe brauchte, steckt hier drin:
-// Programmsymbol, die fuenf FPGA-Kerne (frueher Ordner cores\) und die zwoelf
-// Intro-Bilder (frueher Qt-Ressourcen). Die Kennungen stehen in ressourcen.h.
+// Eingebettet sind das Programmsymbol, die fuenf FPGA-Kerne und die zwoelf
+// Intro-Bilder.
 //
 // Die Pfade setzt CMake ein, weil windres relative Pfade nicht verlaesslich
 // gegen den Ort dieser Datei aufloest.

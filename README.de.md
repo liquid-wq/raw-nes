@@ -16,7 +16,11 @@ Achievements frei, während du auf Originalhardware spielst.
 
 ---
 
-## Neu in 3.2.0
+## Neu in 3.2.1
+
+* **Verbesserte Achievement-Engine.**
+
+## 3.2.0
 
 * **Achievement-Popups direkt im NES-Bild.** Deine Freischaltungen erscheinen
   jetzt im Spielbild selbst, an jedem Fernseher und ohne Zusatzgerät. Beim

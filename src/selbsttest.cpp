@@ -1,7 +1,6 @@
 // Selbsttest der Kernschicht. Konsolenprogramm, kein Fenster, kein Geraet,
 // kein Netz. Prueft, was ohne EverDrive und ohne RA-Zugang pruefbar ist --
-// darunter ausdruecklich Pfade mit Umlauten, die in der Qt-Fassung an
-// ifstream/fopen scheiterten.
+// darunter ausdruecklich Pfade mit Umlauten.
 //
 // Aufruf: selbsttest.exe   (Rueckgabe 0 = alles gruen)
 
@@ -101,7 +100,7 @@ int main() {
         Pruefe(rawnes::everDriveMenue(gesperrt), "ohne Freigabe-Bit = EverDrive-Menue");
         Pruefe(!rawnes::everDriveMenue(hoch), "Mapper 511 ist nicht 255");
         Pruefe(!rawnes::everDriveMenue({0xFF, 0x03}), "unvollstaendig gelesen = unbekannt, kein Abbruch");
-    // Gestartete Datei und laufendes Spiel vergleichen
+    // Gehoert die gestartete Datei zum laufenden Spiel?
     {
         std::vector<uint8_t> d(16 + 256 * 1024, 0xEA);   // Mapper 5, 256 KB PRG
         d[4] = 16; d[5] = 16; d[6] = 0x50; d[7] = 0x00;
@@ -135,9 +134,9 @@ int main() {
         rawnes::AchievementRuntime x("S0xH0010=5S0xH0011=7"), y("S0xH0010=5S0xH0011=7"), z("S0xH0010=5S0xH0011=7"),
             kern("0xH0010=5S0xH0011=7");
         Pruefe(!x.unsupported() && !x.update(nichts, &nichts), "leere Kerngruppe: keine Alternative, kein Ausloesen");
-        Pruefe(y.update(erste, &nichts), "leere Kerngruppe: erste Alternative allein loest aus");
-        Pruefe(z.update(zweite, &nichts), "leere Kerngruppe: zweite Alternative allein loest aus");
-        Pruefe(!kern.update(erste, &nichts), "belegte Kerngruppe: ohne Alternative kein Ausloesen");
+        Pruefe(!y.update(nichts, &nichts) && y.update(erste, &nichts), "leere Kerngruppe: erste Alternative allein loest aus");
+        Pruefe(!z.update(nichts, &nichts) && z.update(zweite, &nichts), "leere Kerngruppe: zweite Alternative allein loest aus");
+        Pruefe(!kern.update(nichts, &nichts) && !kern.update(erste, &nichts), "belegte Kerngruppe: ohne Alternative kein Ausloesen");
         Pruefe(rawnes::AchievementRuntime("").unsupported(), "leere Bedingung bleibt nicht unterstuetzt");
     }
     {
@@ -150,7 +149,8 @@ int main() {
     }
     {
         rawnes::AchievementRuntime rt("0xH0010=5.3.");
-        rawnes::RamMap ram{{0x10, 5}};
+        rawnes::RamMap ram{{0x10, 5}}, davor{{0x10, 0}};
+        rt.update(davor, &davor);
         bool f1 = rt.update(ram, &ram), f2 = rt.update(ram, &ram), f3 = rt.update(ram, &ram);
         Pruefe(!f1 && !f2 && f3, "Hit-Count 3 feuert im dritten Bild");
         auto pr = rt.progress();
@@ -166,7 +166,79 @@ int main() {
         auto adr = rawnes::collectAddresses({{"1", "0xH0010=5_0xH6000=1"}});
         Pruefe(adr.size() == 2, "collectAddresses findet RAM und WRAM");
     }
-
+    {
+        const std::string mem = "0xH0b20=5_0xH0320=5_0xH1b20=5";
+        auto adr = rawnes::collectAddresses({{"1", mem}});
+        Pruefe(adr.size() == 1 && adr[0] == 0x320, "gespiegelte Adresse wird unter der Grundadresse gelesen");
+        rawnes::AchievementRuntime rt(mem);
+        rawnes::RamMap a{{0x320, 4}}, b{{0x320, 5}};
+        Pruefe(!rt.update(a, &a) && rt.update(b, &a), "gespiegelte Adresse: feuert bei 5");
+    }
+    {
+        const std::string mem = "A:0xH0010*0xH0011_0=12";
+        auto adr = rawnes::collectAddresses({{"1", mem}});
+        rawnes::AchievementRuntime rt(mem);
+        rawnes::RamMap a{{0x10, 3}, {0x11, 3}}, b{{0x10, 3}, {0x11, 4}};
+        Pruefe(!rt.unsupported() && adr.size() == 2, "zwei Speicherwerte: unterstuetzt, beide Adressen gelesen");
+        Pruefe(!rt.update(a, &a) && rt.update(b, &a), "zwei Speicherwerte: feuert bei 3*4");
+    }
+    {
+        rawnes::AchievementRuntime rt("A:0xH0010/10_0=2");
+        rawnes::RamMap a{{0x10, 19}}, b{{0x10, 25}};
+        Pruefe(!rt.update(a, &a) && rt.update(b, &a), "Teilen rundet ab");
+    }
+    {
+        rawnes::AchievementRuntime rt("0xH0010=5");
+        const rawnes::RamMap fuenf{{0x10, 5}}, null{{0x10, 0}};
+        Pruefe(!rt.update(fuenf, &fuenf) && !rt.update(fuenf, &fuenf), "schon beim Start erfuellt: loest nicht aus");
+        Pruefe(!rt.update(null, &fuenf) && rt.update(fuenf, &null), "danach neu erfuellt: loest aus");
+    }
+    {
+        // Verweis: $0010 nennt die Stelle, $0020 + Wert ist das Ziel.
+        const std::string mem = "I:0xH0010_0xH0020=7";
+        const auto adr = rawnes::collectAddresses({{"1", mem}});
+        rawnes::AchievementRuntime rt(mem);
+        Pruefe(!rt.unsupported() && adr == std::vector<uint32_t>{0x10}, "Verweis: unterstuetzt, Ziel nicht fest");
+        rawnes::RamMap ohne{{0x10, 3}}, a{{0x10, 3}, {0x23, 0}}, b{{0x10, 3}, {0x23, 7}}, falsch{{0x10, 3}, {0x20, 7}};
+        Pruefe(!rt.update(ohne, &ohne) && rt.fehlende() == std::set<uint32_t>{0x23}, "Verweis: fehlendes Ziel wird genannt");
+        Pruefe(!rt.update(falsch, &ohne), "Verweis: Wert an falscher Stelle zaehlt nicht");
+        Pruefe(!rt.update(a, &a) && !rt.update(a, &a) && rt.update(b, &a), "Verweis: loest am Ziel aus");
+    }
+    {
+        // Kommt das Ziel neu dazu, ist sein erster Wert keine Aenderung.
+        rawnes::AchievementRuntime rt("I:0xH0010_d0xH0020=0_I:0xH0010_0xH0020=7");
+        const rawnes::RamMap ohne{{0x10, 3}}, b{{0x10, 3}, {0x23, 7}};
+        Pruefe(!rt.update(ohne, &ohne) && !rt.update(b, &ohne) && !rt.update(b, &b), "Verweis: neues Ziel gilt nicht als Aenderung");
+    }
+    {
+        rawnes::AchievementRuntime rt("0xH0010=5.3.");
+        const rawnes::RamMap null{{0x10, 0}}, fuenf{{0x10, 5}};
+        rt.update(null, &null); rt.update(fuenf, &null); rt.update(fuenf, &fuenf);
+        rt.luecke();
+        Pruefe(!rt.update(fuenf, &fuenf) && !rt.update(fuenf, &fuenf) && !rt.update(fuenf, &fuenf) && rt.update(fuenf, &fuenf),
+               "Bildluecke: Treffer zaehlen von vorn");
+    }
+    {
+        const auto adr = rawnes::collectAddresses({{"1", "0xW07fd=1"}});
+        rawnes::AchievementRuntime rt("0xW07fd=1");
+        const rawnes::RamMap a{{0x7FD, 0}, {0x7FE, 0}, {0x7FF, 0}}, b{{0x7FD, 1}, {0x7FE, 0}, {0x7FF, 0}};
+        Pruefe(adr.size() == 3 && !rt.update(a, &a) && rt.update(b, &a), "Drei-Byte-Wert braucht nur drei Bytes");
+    }
+    {
+        rawnes::LeaderboardRuntime lb(1, "t", "VALUE", "0xH0010=1", "0xH0010=9", "0xH0010=2", "0xH0011*10_0xH0012");
+        double wert = 0;
+        auto bild = [](uint8_t z, uint8_t x, uint8_t y) { return rawnes::RamMap{{0x10, z}, {0x11, x}, {0x12, y}}; };
+        const auto r0 = bild(0, 0, 0), r1 = bild(1, 0, 0), r2 = bild(2, 4, 3);
+        using E = rawnes::LeaderboardRuntime::Event;
+        Pruefe(!lb.unsupported() && lb.adressen() == std::set<uint32_t>({0x10, 0x11, 0x12}), "Leaderboard: alle Adressen genannt");
+        Pruefe(lb.update(r0, &r0, &wert) == E::None && lb.update(r1, &r0, &wert) == E::Start &&
+               lb.update(r2, &r1, &wert) == E::Submit && wert == 43, "Leaderboard: Start, Ende, Wert 4*10+3");
+        rawnes::LeaderboardRuntime ohne(2, "t", "VALUE", "0xH0010=1", "0xH0010=9", "0xH0010=2", "0xH0011");
+        const rawnes::RamMap k0{{0x10, 0}}, k1{{0x10, 1}}, k2{{0x10, 2}};
+        ohne.update(k0, &k0, &wert);
+        Pruefe(ohne.update(k1, &k0, &wert) == E::None && ohne.update(k2, &k1, &wert) == E::None,
+               "Leaderboard: ohne gelesenen Wert keine Meldung");
+    }
     std::printf("\nJSON\n");
     {
         Json j = Json::parse("{\"Title\":\"Pok\\u00e9mon\",\"ID\":42,\"x\":[1,2.5,null,true]}");
@@ -176,7 +248,7 @@ int main() {
         Pruefe(r.find("Title") && r.find("Title")->as_string() == "Pok\xC3\xA9mon", "dump/parse-Rundlauf");
     }
 
-    // Pfad mit Umlauten -- daran scheiterte die Qt-Fassung.
+    // Pfad mit Umlauten.
     std::error_code ec;
     const fs::path basis = fs::temp_directory_path() / fs::u8path("rawnes_selbsttest_\xC3\xBC\xC3\xA9");
     fs::remove_all(basis, ec);

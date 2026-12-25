@@ -758,6 +758,21 @@ void MonitorWorker::doContinueWithPath(const std::string& path, const std::strin
     auto addrs32 = rawnes::collectAddresses(idAndMem);
     watchedAddrs_.clear();
     for (auto a : addrs32) if (a <= 0xFFFF) watchedAddrs_.push_back(static_cast<uint16_t>(a));
+    {
+        // Adressen der Leaderboards mitlesen, solange der Bildpuffer reicht.
+        // Was nicht ganz hineinpasst, wird nicht ausgewertet.
+        std::set<uint16_t> alle(watchedAddrs_.begin(), watchedAddrs_.end());
+        for (const auto& lb : leaderboards_) {
+            if (lb.unsupported()) continue;
+            std::set<uint16_t> mit = alle;
+            for (uint32_t a : lb.adressen()) mit.insert(static_cast<uint16_t>(a));
+            if (mit.size() <= kRingMaxAdressen || mit.size() == alle.size()) alle = std::move(mit);
+        }
+        watchedAddrs_.assign(alle.begin(), alle.end());
+    }
+    zielWunsch_.clear();
+    zielAddrs_.clear();
+    zieleVoll_ = false;
     changeCounts_.assign(watchedAddrs_.size(), 0);
     if (liveValuesInit) liveValuesInit(watchedAddrs_);
     emitLog(Fmt(T("%1 Adressen werden überwacht."), {i18n::Zahl((long long)watchedAddrs_.size())}));
@@ -946,6 +961,8 @@ bool MonitorWorker::richteRingEin() {
     if (fpgaBuild_ < kRingBuild) return false;
     if (snoopBase_ != RawnesAddr::kSnoopBase) return false;   // Ring nur im 0x1808000-Fenster
     ringAddrs_.clear();
+    ringVorher_ = 0;
+    zielAddrs_.clear();
     Bytes lo, hi;
     for (uint16_t a : watchedAddrs_) {
         uint16_t e;
@@ -1035,12 +1052,70 @@ void MonitorWorker::ringAus() {
 }
 
 bool MonitorWorker::leseRingBild(uint8_t f, rawnes::RamMap& ram) {
-    const uint32_t n = (uint32_t)ringAddrs_.size();
-    Bytes b = ed_->memrd(snoopBase_ + kRingBufOffset + (uint32_t)(f % kRingAbschnitte) * 256, n + 4);
-    if (b.size() != n + 4) return false;
-    if (b[0] != f || b[1] != 0xA5 || b[n + 2] != 0x5A || b[n + 3] != f) return false;
-    for (uint32_t i = 0; i < n; ++i) ram[ringAddrs_[i]] = b[2 + i];
+    const uint32_t lang = (uint32_t)ringAddrs_.size();
+    Bytes b = ed_->memrd(snoopBase_ + kRingBufOffset + (uint32_t)(f % kRingAbschnitte) * 256, lang + 4);
+    if (b.size() != lang + 4 || b[0] != f || b[1] != 0xA5) return false;
+    // Bilder aus der Zeit vor einer Erweiterung haben noch die kuerzere Liste.
+    for (uint32_t n : {lang, (uint32_t)ringVorher_}) {
+        if (n == 0 || b[n + 2] != 0x5A || b[n + 3] != f) continue;
+        for (uint32_t i = 0; i < n; ++i) ram[ringAddrs_[i]] = b[2 + i];
+        return true;
+    }
+    return false;
+}
+
+void MonitorWorker::merkeZiele(const std::set<uint32_t>& fehlende) {
+    for (uint32_t a : fehlende)
+        if (a <= 0xFFFF && snoopOffset(a) && !zielAddrs_.count((uint16_t)a)) zielWunsch_.insert(a);
+}
+
+bool MonitorWorker::schreibmarke(uint32_t addr) {
+    if (confirmedAddrs_.count(addr)) return true;
+    uint32_t off;
+    if (addr <= 0x07FF) off = kRamMarkOffset + addr;
+    else if (addr >= 0x6000 && addr <= 0x7FFF) off = kWramMarkOffset + (addr - 0x6000);
+    else return false;
+    Bytes wb = ed_->memrd(snoopBase_ + off, 1);
+    if (wb.empty() || !(wb[0] & 0x01)) return false;
+    confirmedAddrs_.insert(addr);
     return true;
+}
+
+// Neue Eintraege hinter die Liste schreiben, erst danach die Anzahl erhoehen:
+// der Kern liest hoechstens bis zur Anzahl, der Bildpuffer laeuft weiter.
+void MonitorWorker::ergaenzeZiele() {
+    if (zielWunsch_.empty() || MsSeit(zielZeit_) < 100) return;
+    zielZeit_ = Clock::now();
+    std::vector<uint16_t> neu;
+    int geprueft = 0;
+    for (uint32_t a : zielWunsch_) {
+        if (++geprueft > 16) break;
+        // Nie beschriebene Zellen haben keinen echten Spielwert.
+        if (wrBitsAvailable_ ? schreibmarke(a) : warmedUp_) neu.push_back((uint16_t)a);
+    }
+    zielWunsch_.clear();   // was noch fehlt, meldet das naechste Bild wieder
+    if (neu.empty()) return;
+    if (ringAktiv_) {
+        const size_t alt = ringAddrs_.size();
+        if (alt + neu.size() > kRingMaxAdressen) {
+            if (!zieleVoll_) emitLog(T("Bildpuffer voll -- nicht alle Verweise dieses Spiels werden gelesen."));
+            zieleVoll_ = true;
+            neu.resize(kRingMaxAdressen - alt);
+            if (neu.empty()) return;
+        }
+        Bytes lo, hi;
+        for (uint16_t a : neu) {
+            const uint16_t e = a <= 0x07FF ? a : (uint16_t)(0x2000 | (a - 0x6000));
+            lo.push_back((uint8_t)(e & 0xFF));
+            hi.push_back((uint8_t)(e >> 8));
+        }
+        ed_->memwr(snoopBase_ + kRingLoOffset + (uint32_t)alt, lo);
+        ed_->memwr(snoopBase_ + kRingHiOffset + (uint32_t)alt, hi);
+        ed_->memwr(snoopBase_ + kRingCntOffset, Bytes{(uint8_t)(alt + neu.size())});
+        ringVorher_ = alt;
+        ringAddrs_.insert(ringAddrs_.end(), neu.begin(), neu.end());
+    }
+    zielAddrs_.insert(neu.begin(), neu.end());
 }
 
 // ================= Poll-Loop =================
@@ -1292,9 +1367,10 @@ void MonitorWorker::runPollLoop() {
                         waitingIds_.erase(t.info.id);
                         if (achievementWaitingChanged) achievementWaitingChanged(t.info.id, false);
                     }
-                    if (!frei) continue;
+                    if (!frei) { t.rt->vorlauf(ram); continue; }
 
                     const bool fired = t.rt->update(ram, &prevRam_);
+                    merkeZiele(t.rt->fehlende());
                     auto prog = t.rt->progress();
                     if (prog.hasProgress && progressChanged)
                         progressChanged(t.info.id, prog.current, prog.target);
@@ -1343,8 +1419,18 @@ void MonitorWorker::runPollLoop() {
             // Leaderboards: submit nur im Hardcore-Modus (RA-Regel).
             if (havePrevRam_) {
                 for (auto& lb : leaderboards_) {
+                    if (lb.unsupported()) continue;
+                    if (wrBitsAvailable_ && !ring) {
+                        for (uint32_t a : lb.adressen()) {
+                            try { schreibmarke(a); } catch (const std::exception&) {}
+                        }
+                    }
+                    const bool bestaetigt = std::includes(confirmedAddrs_.begin(), confirmedAddrs_.end(),
+                                                          lb.adressen().begin(), lb.adressen().end());
+                    if (!bestaetigt && (wrBitsAvailable_ || !warmedUp_)) { lb.vorlauf(ram); continue; }
                     double val = 0;
                     auto ev = lb.update(ram, &prevRam_, &val);
+                    merkeZiele(lb.fehlende());
                     switch (ev) {
                         case rawnes::LeaderboardRuntime::Event::Start:
                             if (leaderboardStarted) leaderboardStarted(lb.id(), lb.title());
@@ -1413,7 +1499,8 @@ void MonitorWorker::runPollLoop() {
     // ausloesen (wie MEGA-RAW).
     auto ringLuecke = [&](const char* grund) {
         ++ringLuecken_;
-        for (auto& tr : tracked_) tr.rt->reset();
+        for (auto& tr : tracked_) tr.rt->luecke();
+        for (auto& lb : leaderboards_) lb.luecke();
         havePrevRam_ = false;
         filter_.verwerfen();
         if (ringLuecken_ <= 5) emitLog(Fmt(T("Bildlücke (%1) -- Trefferzähler zurückgesetzt."), {T(grund)}));
@@ -1439,6 +1526,13 @@ void MonitorWorker::runPollLoop() {
                 } catch (const std::exception&) {
                     return;   // Verbindung gestoert: die naechste Abfrage merkt es
                 }
+            }
+        }
+        for (auto& lb : leaderboards_) {
+            for (uint32_t addr : lb.adressen()) {
+                if (confirmedAddrs_.count(addr) || gelesen >= 16) continue;
+                ++gelesen;
+                try { schreibmarke(addr); } catch (const std::exception&) { return; }
             }
         }
     };
@@ -1533,6 +1627,7 @@ void MonitorWorker::runPollLoop() {
                     }
                 }
                 ringMarken();
+                ergaenzeZiele();
                 popupPflegen();
                 if (kMessung && mess && MsSeit(ringBericht) >= 5000) {
                     ringBericht = Clock::now();
@@ -1553,6 +1648,10 @@ void MonitorWorker::runPollLoop() {
                 auto off = snoopOffset(a);
                 if (!off) continue;  // nicht snoopbar -- bleibt ungesetzt
                 Bytes b1 = ed_->memrd(snoopBase_ + *off, 1);
+                if (!b1.empty()) ram[a] = b1[0];
+            }
+            for (uint16_t a : zielAddrs_) {
+                Bytes b1 = ed_->memrd(snoopBase_ + *snoopOffset(a), 1);
                 if (!b1.empty()) ram[a] = b1[0];
             }
 
@@ -1606,6 +1705,7 @@ void MonitorWorker::runPollLoop() {
             }
 
             werteAus(ram, false, true);
+            ergaenzeZiele();
             popupPflegen();
 
             if (MsSeit(pingTimer) > kPingIntervalMs) {

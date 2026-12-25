@@ -86,7 +86,6 @@ private:
         std::string titel, text;
         std::string textEn, link;   // Nachricht: englische Fassung, optionaler Link
         int schritt = 0;            // Ersteinrichtung: 0 Sprache, 1 Spielordner, 2 Mapper
-        bool indexJetzt = false;    // Ersteinrichtung: in Schritt 1 gewaehlt
         std::string sprache;        // Ersteinrichtung: gewaehlte Sprache
         std::vector<std::string> optionen;
         int wahl = 0;
@@ -98,7 +97,6 @@ private:
 
     // ---------------- Ablaeufe (wie MainWindow-Slots) ----------------
     void onLogin();
-    void onIndexRoms();
     void onToggleMonitor();
     void onReconnect();
     void onOpenSupport();
@@ -111,7 +109,6 @@ private:
     void ZeigePopupWahl(bool nachUpdate);   // einmalig: wo Popups erscheinen sollen
     void PopupWaehlen(bool nes, bool ueberOssc);
     bool mapperSpaeter_ = false;        // Ersteinrichtung: Mapper uebersprungen
-    bool abschlussNachIndex_ = false;   // Abschluss erst, wenn der Index fertig ist
     void NachrichtHolen();
     unsigned long long logKopiertMs_ = 0;
     // Hoehenverteilung im Koerper (siehe ZeichneKoerper): Liste, Log, Rest.
@@ -121,7 +118,6 @@ private:
     void appendLog(const std::string& msg);
     void loadConfig();
     void saveConfig();
-    void updateIndexLabel();
     std::string configPath() const;
     std::string romIndexPath() const;
 
@@ -247,8 +243,6 @@ private:
     std::string connAttempt_;         // "verbinde... (Versuch 1/1)"
     ImU32 connFarbe_ = 0;
     std::string gameStatus_;          // leer: "kein Spiel geladen"
-    std::string indexStatus_;         // leer: aus romIndex_ abgeleitet
-    bool indexLaeuft_ = false;
     std::string monitorBtnKey_ = "Spiel erkennen & Monitor starten";
     bool monitorBtnEnabled_ = false;
     bool monitorBtnRot_ = false;

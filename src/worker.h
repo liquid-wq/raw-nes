@@ -9,8 +9,6 @@
 //    Worker-Thread aufgerufen; die Oberflaeche reicht sie in ihre eigene
 //    Warteschlange weiter (siehe App::Post).
 //  - diagnoseAchievement() wird auch WAEHREND der Poll-Schleife ausgefuehrt.
-//    In der Qt-Fassung blieb der Klick bis zum Stoppen liegen, weil die
-//    Ereignisschleife des Worker-Threads in der Poll-Schleife nicht lief.
 #pragma once
 
 #include "ConditionEngine.h"
@@ -174,6 +172,16 @@ private:
     bool ringAktiv_ = false;
     uint8_t ringGen_ = 0;
     std::vector<uint16_t> ringAddrs_;
+    size_t ringVorher_ = 0;             // Laenge der Liste vor der letzten Erweiterung
+    // Ziele von Verweisen (AddAddress): stehen erst zur Laufzeit fest und werden
+    // der Adressliste hinzugefuegt, sobald eine Bedingung sie braucht.
+    void merkeZiele(const std::set<uint32_t>& fehlende);
+    bool schreibmarke(uint32_t addr);
+    void ergaenzeZiele();
+    std::set<uint32_t> zielWunsch_;
+    std::set<uint16_t> zielAddrs_;
+    bool zieleVoll_ = false;
+    Clock::time_point zielZeit_ = Clock::now();
     long long ringBilder_ = 0;
     long long ringLuecken_ = 0;
 

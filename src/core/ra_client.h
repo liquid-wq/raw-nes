@@ -30,8 +30,6 @@ struct Achievement {
     std::string badge;
 };
 
-// NEU (nicht in ra_client_nes.py -- das liest "Leaderboards" nie aus der
-// Patch-Antwort, siehe ausfuehrlicher Kommentar in build_game()).
 // mem enthaelt den kompletten "STA:...::CAN:...::SUB:...::VAL:..."-String,
 // wird beim Laden in die vier Teile zerlegt (siehe splitLeaderboardMem()).
 struct Leaderboard {
@@ -48,9 +46,9 @@ struct GameData {
     std::string md5;
     bool no_set = false;
     std::vector<Achievement> achievements;
-    // NEU, siehe Leaderboard-Struct-Kommentar.
+    // Leaderboards des Spiels.
     std::vector<Leaderboard> leaderboards;
-    // NEU -- rohes Rich-Presence-Script aus der Patch-Antwort, falls
+    // Rohes Rich-Presence-Script aus der Patch-Antwort, falls
     // vorhanden. RichPresence.h wertet es (bewusst minimal, kein voller
     // Interpreter) zu einem Aktivitaetstext fuer ra_ping() aus.
     std::string richPresenceScript;

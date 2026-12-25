@@ -21,6 +21,13 @@ MIT License
 https://github.com/nlohmann/json
 
 --------------------------------------------------------------------------
+rcheevos (evaluation of achievement conditions) — RetroAchievements.org
+MIT License
+https://github.com/RetroAchievements/rcheevos
+
+Copyright (c) 2018 RetroAchievements.org
+
+--------------------------------------------------------------------------
 mingw-w64 winpthreads (runtime library, linked into the program)
 https://www.mingw-w64.org
 

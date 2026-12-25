@@ -66,10 +66,7 @@ std::vector<uint8_t> readFile(const std::string& path) {
                                 std::istreambuf_iterator<char>());
 }
 
-// Liest alle .nes-Eintraege aus einer .zip-Datei (Name, Rohdaten) --
-// via miniz (dieselbe Bibliothek, die auch MEGA-RAWs archive_extract.cpp
-// nutzt), statt eines selbstgebauten Central-Directory-Parsers +zlib.
-// Deutlich weniger Code, gleiche Bibliothek wie im Schwesterprojekt.
+// Liest alle .nes-Eintraege aus einer .zip-Datei (Name, Rohdaten) via miniz.
 std::vector<std::pair<std::string, std::vector<uint8_t>>> readNesFromZip(
     const std::string& zipPath) {
     std::vector<std::pair<std::string, std::vector<uint8_t>>> out;
@@ -435,8 +432,7 @@ std::vector<uint8_t> extractSingleNesFromArchive(const std::string& archivePath,
     }
 
     if (found.empty()) return fail("keine .nes-Datei im Archiv gefunden");
-    if (found.size() > 1) return fail("mehrere .nes-Dateien im Archiv -- bitte per "
-                                      "ROM-Sammlung-Indexierung verwenden");
+    if (found.size() > 1) return fail("mehrere .nes-Dateien im Archiv -- bitte entpacken");
     return found.front().second;
 }
 

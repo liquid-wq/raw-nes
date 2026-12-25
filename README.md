@@ -16,7 +16,11 @@ you play on original hardware.
 
 ---
 
-## What's new in 3.2.0
+## What's new in 3.2.1
+
+* **Improved achievement engine.**
+
+## 3.2.0
 
 * **Achievement popups right in the NES picture.** Your unlocks now appear in
   the game picture itself, on any TV and without an extra device. When a game

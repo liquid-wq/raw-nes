@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(rawnes CXX C RC)
 
+# Ohne Angabe immer optimiert bauen.
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Bauart" FORCE)
+endif()
+
 # ---------------------------------------------------------------------------
 # Ziel: EINE Datei. Keine Begleit-DLLs ausser denen, die zu Windows gehoeren.
 #
@@ -27,14 +32,15 @@ set(CMAKE_C_STANDARD 99)
 # beginnt nach dem letzten Qt-Stand (Build 46), damit keine Nummer doppelt
 # vorkommt. Steht auch im Dateinamen (rawnes_bN.exe).
 # ---------------------------------------------------------------------------
-set(BUILD_NR 75)
-set(VERSION_TEXT "3.2.0")
+set(BUILD_NR 84)
+set(VERSION_TEXT "3.2.1")
 
 set(DEPS_DIR "${CMAKE_SOURCE_DIR}/../ra_nes_deps" CACHE PATH "Ordner mit miniz/ und nlohmann/")
 set(IMGUI_DIR "${CMAKE_SOURCE_DIR}/../ra_saturn_deps/imgui" CACHE PATH "Ordner mit imgui.cpp")
 set(MINIZ_DIR "${DEPS_DIR}/miniz")
+set(RCHEEVOS_DIR "${CMAKE_SOURCE_DIR}/../ra_saturn_deps/rcheevos" CACHE PATH "Ordner der Bibliothek rcheevos")
 
-foreach(d "${IMGUI_DIR}/imgui.cpp" "${MINIZ_DIR}/miniz.c" "${DEPS_DIR}/nlohmann/json.hpp")
+foreach(d "${IMGUI_DIR}/imgui.cpp" "${MINIZ_DIR}/miniz.c" "${DEPS_DIR}/nlohmann/json.hpp" "${RCHEEVOS_DIR}/include/rc_runtime_types.h")
     if(NOT EXISTS "${d}")
         message(FATAL_ERROR "Fehlt: ${d}")
     endif()
@@ -60,6 +66,19 @@ set(IMGUI_SOURCES
     # "OpenGL 1.1.0 / GDI Generic", dort stuerzt die OpenGL3-Anbindung ab.
     "${IMGUI_DIR}/backends/imgui_impl_opengl2.cpp"
 )
+
+# Offizielle Auswertung der Bedingungen (RetroAchievements/rcheevos, MIT).
+set(RC "${RCHEEVOS_DIR}/src")
+add_library(rcheevos STATIC
+    "${RC}/rc_compat.c" "${RC}/rc_util.c"
+    "${RC}/rcheevos/alloc.c" "${RC}/rcheevos/condition.c" "${RC}/rcheevos/condset.c"
+    "${RC}/rcheevos/format.c" "${RC}/rcheevos/lboard.c" "${RC}/rcheevos/memref.c"
+    "${RC}/rcheevos/operand.c" "${RC}/rcheevos/richpresence.c" "${RC}/rcheevos/trigger.c"
+    "${RC}/rcheevos/value.c"
+    src/core/rc_adressen.c
+)
+target_include_directories(rcheevos PUBLIC "${RCHEEVOS_DIR}/include" src/core PRIVATE "${RC}" "${RC}/rcheevos")
+target_compile_definitions(rcheevos PUBLIC RC_DISABLE_LUA)
 
 # Kernschicht: ohne jeden Oberflaechen-Bezug.
 set(CORE_SOURCES
@@ -129,7 +148,7 @@ target_compile_definitions(rawnes PRIVATE
     NOMINMAX
 )
 
-target_link_libraries(rawnes PRIVATE
+target_link_libraries(rawnes PRIVATE rcheevos
     opengl32 gdi32 user32 shell32 comdlg32 dwmapi
     setupapi        # Auflisten der seriellen Anschluesse samt USB-Kennung
     winhttp         # HTTPS zu RetroAchievements
@@ -161,6 +180,7 @@ add_executable(selbsttest
     ${CORE_SOURCES}
 )
 target_include_directories(selbsttest PRIVATE src src/core "${MINIZ_DIR}" "${DEPS_DIR}")
+target_link_libraries(selbsttest PRIVATE rcheevos)
 target_compile_definitions(selbsttest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     RAWNES_ASSETS="${ASSETS_DIR}")
 if(MINGW)

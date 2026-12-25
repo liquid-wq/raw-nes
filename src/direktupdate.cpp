@@ -216,7 +216,7 @@ int StartNachTausch(const std::vector<std::wstring>& a) {
         const auto ordner = helfer.parent_path();
         const auto ordnerName = ordner.filename().wstring();
         const auto anfang = OrdnerAnfang();
-        Bedarf(helfer.filename() == L"runner.exe" && ordner.parent_path() == EigenerPfad().parent_path() &&
+        Bedarf(helfer.filename() == L"runner.exe" && fs::equivalent(ordner.parent_path(), EigenerPfad().parent_path()) &&
                    ordnerName.rfind(anfang, 0) == 0 &&
                    a[2] == EreignisAnfang() + ordnerName.substr(anfang.size()) + L"-new",
                "runner path");
