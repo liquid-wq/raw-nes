@@ -20,7 +20,7 @@ you play on original hardware.
 
 * **Preparations for a possible Hardcore mode.** RAW-NES notices when a
   savestate is loaded and starts all achievement counters over.
-* **Your profile shows what you are doing.** While you play, RetroAchievements
+* **Your RetroAchievements profile shows what you are doing.** While you play, RetroAchievements
   shows the status text of the game, for example where you are and what you
   carry.
 * **New FPGA cores.** Set them up once: leave the console in the EverDrive

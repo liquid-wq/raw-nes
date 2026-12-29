@@ -20,7 +20,7 @@ Achievements frei, während du auf Originalhardware spielst.
 
 * **Vorbereitungen für den möglichen Hardcore-Modus.** RAW-NES bemerkt, wenn
   ein Speicherstand geladen wird, und beginnt alle Zähler der Achievements neu.
-* **Dein Profil zeigt, was du gerade machst.** Während du spielst, zeigt
+* **Dein RetroAchievements-Profil zeigt, was du gerade machst.** Während du spielst, zeigt
   RetroAchievements den Statustext des Spiels, zum Beispiel wo du bist und was
   du dabeihast.
 * **Neue FPGA-Kerne.** Einmal einrichten: Konsole im EverDrive-Menü lassen und
