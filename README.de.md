@@ -2,7 +2,7 @@
 
 [English](README.md) | Deutsch
 
-**[Projektseite und Downloads &rarr;](https://liquid-wq.github.io/raw-nes/)**
+**[Projektseite und Downloads &rarr;](https://raw-tools.de/raw-nes/)**
 
 RetroAchievements auf einem echten NES, über USB von einem EverDrive N8 PRO.
 Ohne Emulator.
@@ -16,7 +16,20 @@ Achievements frei, während du auf Originalhardware spielst.
 
 ---
 
-## Neu in 3.2.1
+## Neu in 3.3.0
+
+* **Vorbereitungen für den möglichen Hardcore-Modus.** RAW-NES bemerkt, wenn
+  ein Speicherstand geladen wird, und beginnt alle Zähler der Achievements neu.
+* **Dein Profil zeigt, was du gerade machst.** Während du spielst, zeigt
+  RetroAchievements den Statustext des Spiels, zum Beispiel wo du bist und was
+  du dabeihast.
+* **Neue FPGA-Kerne.** Einmal einrichten: Konsole im EverDrive-Menü lassen und
+  Optionen &rarr; FPGA-Mapper einrichten wählen.
+
+Ob es Hardcore geben wird, entscheidet RetroAchievements. Bis dahin zählen
+Freischaltungen als Softcore.
+
+## 3.2.1
 
 * **Verbesserte Achievement-Engine.**
 
@@ -43,7 +56,7 @@ an, sie einzurichten, wenn du es auswählst.
 
 ## 3.1.0
 
-* **Popups über das OSSC mit [RAW-BEAM](https://liquid-wq.github.io/raw-beam/).**
+* **Popups über das OSSC mit [RAW-BEAM](https://raw-tools.de/raw-beam/).**
   Mit einem OSSC mit RAW-BEAM und einem USB-Blaster an seinem JTAG-Anschluss
   erscheinen deine Achievements zusätzlich direkt im Bild des OSSC. Einschalten
   unter Optionen &rarr; Popup &rarr; „Über OSSC (RAW-BEAM)“.
@@ -84,7 +97,7 @@ an, sie einzurichten, wenn du es auswählst.
 * Windows 64-Bit
 * Ein RetroAchievements-Konto
 * Wahlweise, für Popups über das OSSC: ein OSSC mit der Firmware
-  [RAW-BEAM](https://liquid-wq.github.io/raw-beam/) und ein USB-Blaster an
+  [RAW-BEAM](https://raw-tools.de/raw-beam/) und ein USB-Blaster an
   seinem JTAG-Anschluss (Treiber libusb-win32, z. B. mit Zadig eingerichtet)
 
 ---

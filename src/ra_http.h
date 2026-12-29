@@ -15,6 +15,14 @@ constexpr const char* RA_USER_AGENT = "RAW-NES-CPP/1.0";
 
 std::string ra_urlencode(const std::map<std::string, std::string>& params);
 
+// Aufbau einer Anfrage. Den Text eines Lebenszeichens nimmt RetroAchievements
+// nur aus dem Inhalt an, nicht aus der Adresse.
+struct RaAnfrage {
+    std::string pfad;
+    std::string inhalt;   // leer = GET
+};
+RaAnfrage ra_anfrage(const std::map<std::string, std::string>& params);
+
 // Synchroner RequestFn fuer RaClient. Wirft RateLimited bei HTTP 429 und
 // std::runtime_error bei Netz- oder JSON-Fehlern.
 RequestFn make_winhttp_request_fn();

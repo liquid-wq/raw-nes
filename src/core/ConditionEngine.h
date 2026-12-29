@@ -15,8 +15,7 @@
 #include <utility>
 #include <vector>
 
-struct rc_trigger_t;
-struct rc_lboard_t;
+#include "luecke.h"
 
 namespace rawnes {
 
@@ -43,10 +42,18 @@ public:
 
     // Spielneustart: alles von vorn. Eine Bedingung, die schon erfuellt ist,
     // muss danach erst einmal nicht erfuellt sein.
-    void reset();
-    // Bilder verpasst: Trefferzaehler loeschen und nicht ueber die Luecke
-    // hinweg vergleichen.
-    void luecke();
+    void neustart();
+    // Speicherstand geladen: Zaehler auf null, Prior-Werte laufen weiter.
+    // Fehlen davor Bilder, ruht das Achievement, bis sich jede Adresse mit
+    // Prior-Wert wieder geaendert hat. Hat es Zaehler, die ein Ausloesen
+    // verhindern, gelten fuer sie die Regeln aus luecke.h.
+    void reset(uint32_t fehlt = 0);
+    // Vor dem naechsten Bild fehlen so viele Bilder: danach loest nichts aus,
+    // was mit allen Bildern nicht ausgeloest haette (luecke.h).
+    void luecke(uint32_t bilder = 1);
+    // Vor dem naechsten Bild stand das Spiel so viele Bilder lang ohne NMI,
+    // letztes = das Bild davor (luecke.h).
+    void stillstand(uint32_t bilder, const RamMap& letztes);
 
     // Je Bild einmal. true = Achievement loest jetzt aus. prev == nullptr:
     // das Bild dient nur als Ausgangswert.
@@ -61,11 +68,21 @@ public:
 
 private:
     int auswerten(const RamMap& ram);
+    void aufbauen();
+    void priorUnbekannt();
+    void priorPruefen();
 
+    std::string mem_;
     std::vector<std::max_align_t> puffer_;
     rc_trigger_t* trigger_ = nullptr;
+    std::vector<const rc_memref_value_t*> offen_;   // Prior-Wert unbekannt
+    bool benutzt_ = false, lueckeDavor_ = false, sperrzaehler_ = false;
+    bool einstieg_ = false;   // offen_ stammt vom Einstieg ins laufende Spiel
     std::set<uint32_t> egal_;      // mitgelesen, aber ohne Einfluss
     std::set<uint32_t> fehlend_;
+    Lueckenschutz schutz_;
+    bool verweise_ = false;
+    std::vector<std::max_align_t> merker_;   // Zustand vor dem Bild, bei Verweisen
     bool anfang_ = true;
 };
 
@@ -83,8 +100,19 @@ public:
     bool unsupported() const { return lboard_ == nullptr; }
     const std::set<uint32_t>& adressen() const { return adressen_; }
     const std::set<uint32_t>& fehlende() const { return fehlend_; }
-    void reset();
-    void luecke() { anfang_ = true; }
+    bool laeuft() const { return lboard_ && lboard_->state == RC_LBOARD_STATE_STARTED; }
+    void neustart();
+    // Speicherstand geladen, davor fehlen so viele Bilder.
+    void reset(uint32_t fehlt = 0);
+    // Bilder fehlen: Ein laufender Versuch ist nicht mehr sicher und endet ohne
+    // Meldung an den Server. true = es lief einer. Ein Versuch kann in der Luecke
+    // auch begonnen haben. Deshalb zaehlt der naechste Start erst, wenn eine
+    // Abbruch- oder Abschlussbedingung erfuellt und die Startbedingung danach
+    // unerfuellt war. Mit Zielzahlen in diesen Bedingungen ruht die Bestenliste
+    // bis zum Neustart oder Laden.
+    bool luecke();
+    // Spiel stand so viele Bilder ohne NMI: Zeitwerte laufen mit.
+    void stillstand(uint32_t bilder, const RamMap& letztes);
 
     enum class Event { None, Start, Cancel, Submit };
     Event update(const RamMap& ram, const RamMap* prev, double* outValue);
@@ -92,17 +120,22 @@ public:
 
 private:
     int auswerten(const RamMap& ram, int32_t* wert);
-    void trefferLoeschen();
+    void priorUnbekannt();
+    void priorPruefen();
 
     long long id_;
     std::string title_;
     std::string format_;
+    std::string mem_;
     std::vector<std::max_align_t> puffer_;
     rc_lboard_t* lboard_ = nullptr;
     std::set<uint32_t> adressen_;
     std::set<uint32_t> egal_;
     std::set<uint32_t> fehlend_;
-    bool anfang_ = true;
+    std::vector<const rc_memref_value_t*> offen_;   // Prior-Wert unbekannt
+    bool anfang_ = true, benutzt_ = false;
+    bool zielzahlen_ = false;      // in Start, Abbruch oder Abschluss
+    bool luecke_ = false, beendet_ = false;
 };
 
 } // namespace rawnes

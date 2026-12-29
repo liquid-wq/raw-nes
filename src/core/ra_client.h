@@ -49,8 +49,7 @@ struct GameData {
     // Leaderboards des Spiels.
     std::vector<Leaderboard> leaderboards;
     // Rohes Rich-Presence-Script aus der Patch-Antwort, falls
-    // vorhanden. RichPresence.h wertet es (bewusst minimal, kein voller
-    // Interpreter) zu einem Aktivitaetstext fuer ra_ping() aus.
+    // vorhanden (RichPresence.h).
     std::string richPresenceScript;
 };
 

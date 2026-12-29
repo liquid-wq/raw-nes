@@ -148,6 +148,7 @@ private:
     std::function<void()> arbeitDanach_;
     bool einrichtungErneut_ = false;    // Ersteinrichtung: zurueck zum Mapper-Schritt
     bool mapperPerUsb_ = false;         // Ersteinrichtung: Karte blieb im EverDrive
+    bool mapperAltGezeigt_ = false;   // Hinweis auf zu alte Mapper war schon da
 
     // ---------------- Dialoge ----------------
     void Info(const std::string& titel, const std::string& text, std::function<void()> ok = nullptr);

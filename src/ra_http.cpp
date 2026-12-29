@@ -52,19 +52,24 @@ struct Antwort {
     std::string fehler;  // leer = Verbindung ok (Status kann trotzdem != 200 sein)
 };
 
-Antwort Get(HINTERNET sitzung, const std::string& host, const std::string& path, int timeoutMs) {
+// Mit Inhalt wird daraus ein POST mit Formulardaten.
+Antwort Get(HINTERNET sitzung, const std::string& host, const std::string& path, int timeoutMs,
+            const std::string& inhalt = std::string()) {
     Antwort a;
     ::WinHttpSetTimeouts(sitzung, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
     Griff verbindung(::WinHttpConnect(sitzung, Breit(host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!verbindung.h) { a.fehler = "Verbindung zu " + host + " fehlgeschlagen"; return a; }
 
-    Griff anfrage(::WinHttpOpenRequest(verbindung.h, L"GET", Breit(path).c_str(), nullptr,
+    Griff anfrage(::WinHttpOpenRequest(verbindung.h, inhalt.empty() ? L"GET" : L"POST", Breit(path).c_str(), nullptr,
                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                        WINHTTP_FLAG_SECURE));
     if (!anfrage.h) { a.fehler = "Anfrage konnte nicht angelegt werden"; return a; }
 
-    if (!::WinHttpSendRequest(anfrage.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                              WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+    const wchar_t* kopf = inhalt.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS
+                                         : L"Content-Type: application/x-www-form-urlencoded\r\n";
+    if (!::WinHttpSendRequest(anfrage.h, kopf, inhalt.empty() ? 0 : (DWORD)-1L,
+                              inhalt.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)inhalt.data(),
+                              (DWORD)inhalt.size(), (DWORD)inhalt.size(), 0) ||
         !::WinHttpReceiveResponse(anfrage.h, nullptr)) {
         const DWORD e = ::GetLastError();
         if (e == ERROR_WINHTTP_TIMEOUT) {
@@ -147,11 +152,19 @@ std::string ra_urlencode(const std::map<std::string, std::string>& params) {
     return out;
 }
 
+RaAnfrage ra_anfrage(const std::map<std::string, std::string>& params) {
+    const std::string alles = ra_urlencode(params);
+    const auto r = params.find("r");
+    if (r != params.end() && r->second == "ping") return {"/dorequest.php", alles};
+    return {"/dorequest.php?" + alles, std::string()};
+}
+
 RequestFn make_winhttp_request_fn() {
     return [](const std::map<std::string, std::string>& params) -> Json {
         HINTERNET s = Sitzung(RA_USER_AGENT);
         if (!s) throw std::runtime_error("WinHttpOpen fehlgeschlagen");
-        const Antwort a = Get(s, RA_HOST, "/dorequest.php?" + ra_urlencode(params), 12000);
+        const RaAnfrage frage = ra_anfrage(params);
+        const Antwort a = Get(s, RA_HOST, frage.pfad, 12000, frage.inhalt);
         if (!a.fehler.empty()) {
             if (a.fehler == "Zeitueberschreitung")
                 throw std::runtime_error("Zeitueberschreitung (12s) bei RA-Anfrage");

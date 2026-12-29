@@ -32,8 +32,8 @@ set(CMAKE_C_STANDARD 99)
 # beginnt nach dem letzten Qt-Stand (Build 46), damit keine Nummer doppelt
 # vorkommt. Steht auch im Dateinamen (rawnes_bN.exe).
 # ---------------------------------------------------------------------------
-set(BUILD_NR 84)
-set(VERSION_TEXT "3.2.1")
+set(BUILD_NR 97)
+set(VERSION_TEXT "3.3.0")
 
 set(DEPS_DIR "${CMAKE_SOURCE_DIR}/../ra_nes_deps" CACHE PATH "Ordner mit miniz/ und nlohmann/")
 set(IMGUI_DIR "${CMAKE_SOURCE_DIR}/../ra_saturn_deps/imgui" CACHE PATH "Ordner mit imgui.cpp")
@@ -87,6 +87,8 @@ set(CORE_SOURCES
     src/core/ra_cache.cpp
     src/core/ra_client.cpp
     src/core/ConditionEngine.cpp
+    src/core/RichPresence.cpp
+    src/core/luecke.cpp
     src/core/Plausibel.cpp
     src/core/RomIndex.cpp
     src/core/ed_protocol.cpp
@@ -177,10 +179,11 @@ set_target_properties(rawnes PROPERTIES
 # ---------------------------------------------------------------------------
 add_executable(selbsttest
     src/selbsttest.cpp
+    src/ra_http.cpp
     ${CORE_SOURCES}
 )
 target_include_directories(selbsttest PRIVATE src src/core "${MINIZ_DIR}" "${DEPS_DIR}")
-target_link_libraries(selbsttest PRIVATE rcheevos)
+target_link_libraries(selbsttest PRIVATE rcheevos winhttp)
 target_compile_definitions(selbsttest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     RAWNES_ASSETS="${ASSETS_DIR}")
 if(MINGW)

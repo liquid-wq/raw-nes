@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -440,6 +441,16 @@ void App::verdrahteWorker() {
             lbs_.clear();
             live_.clear();
             osscListe();
+        });
+    };
+    w.mapperZuAlt = [this](bool teilweise) {
+        Post([this, teilweise]() {
+            if (mapperAltGezeigt_) return;   // je Programmstart einmal
+            mapperAltGezeigt_ = true;
+            Info(T("FPGA-Mapper"),
+                 std::string(teilweise ? T("Die FPGA-Mapper auf der SD-Karte sind zu alt für dieses Spiel -- ein Teil der Achievements wird nicht überwacht.")
+                                       : T("Die FPGA-Mapper auf der SD-Karte sind zu alt für dieses Spiel -- es wird nicht ausgewertet.")) +
+                     "\n\n" + T("Bitte auf der Konsole ins EverDrive-Menü zurückgehen und hier Optionen > FPGA-Mapper einrichten anklicken."));
         });
     };
     w.leerlaufStatus = [this](int zustand) {
@@ -1362,7 +1373,7 @@ void App::VersionWechseln(std::function<void()> vorbereiten) {
 }
 
 // Datei auf der Seite, z. B.:
-//   { "id": 1, "de": "...", "en": "...", "link": "https://...",
+//   { "id": 1, "de": "...", "en": "...", "es": "...", "link": "https://...",
 //     "ab_build": 53, "bis_build": 60 }
 // id: fuer jede neue Nachricht hochzaehlen (0 oder fehlend = keine).
 // link, ab_build, bis_build: optional. Angezeigt wird reiner Text, jede id
@@ -1382,6 +1393,7 @@ void App::NachrichtHolen() {
             body.erase(0, 3);   // mit Stueckliste gespeichert
         long long id = 0;
         std::string de, en, link;
+        std::map<std::string, std::string> weitere;   // es, pt, fr, it, pl: optional, sonst Englisch
         try {
             Json j = Json::parse(body);
             if (j.type() != Json::Type::Object) return;
@@ -1408,15 +1420,20 @@ void App::NachrichtHolen() {
             if (de.empty() && en.empty()) return;
             if (de.size() > 4000) de.resize(4000);
             if (en.size() > 4000) en.resize(4000);
+            for (const char* k : {"es", "pt", "fr", "it", "pl"}) {
+                std::string w = text(k);
+                if (!w.empty() && w.size() <= 4000) weitere[k] = std::move(w);
+            }
         } catch (...) {
             return;
         }
-        Post([this, id, de, en, link]() {
+        Post([this, id, de, en, link, weitere]() {
             Dialog d;
             d.art = Dialog::Art::Nachricht;
             d.titel = T("Nachricht");
             d.text = de.empty() ? en : de;
             d.textEn = en.empty() ? de : en;
+            if (auto w = weitere.find(i18n::Sprache()); w != weitere.end()) d.textEn = w->second;
             d.link = link;
             d.nummer = ++dialogNummer_;
             d.ja = [this, id]() {

@@ -1,5 +1,6 @@
 #include "ra_client.h"
 #include "Md5.h"
+#include "RichPresence.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -273,7 +274,7 @@ std::pair<bool, std::string> RaClient::ra_ping(long long gid, const std::string&
         std::map<std::string, std::string> params = {
             {"r", "ping"}, {"g", std::to_string(gid)}, {"u", user}, {"t", token}};
         if (!rich_presence.empty()) {
-            params["m"] = rich_presence.substr(0, std::min<size_t>(120, rich_presence.size()));
+            params["m"] = rawnes::utf8Kuerzen(rich_presence, 255);
         }
         Json d = request_(params);
         const Json* success = d.find("Success");

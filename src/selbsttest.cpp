@@ -4,6 +4,12 @@
 //
 // Aufruf: selbsttest.exe   (Rueckgabe 0 = alles gruen)
 
+#include "RichPresence.h"
+#include "speicherstand.h"
+#include "wram_bank.h"
+#include "core/ring_form.h"
+#include "core/setauswahl.h"
+#include "core/bildfolge.h"
 #include "ConditionEngine.h"
 #include "Md5.h"
 #include "Plausibel.h"
@@ -14,9 +20,13 @@
 #include "mapper_usb.h"
 #include "ra_cache.h"
 #include "ra_client.h"
+#include "ra_http.h"
+#include "ring_leser.h"
+#include "bildfolge.h"
 
 #include "miniz.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -214,9 +224,135 @@ int main() {
         rawnes::AchievementRuntime rt("0xH0010=5.3.");
         const rawnes::RamMap null{{0x10, 0}}, fuenf{{0x10, 5}};
         rt.update(null, &null); rt.update(fuenf, &null); rt.update(fuenf, &fuenf);
-        rt.luecke();
+        rt.luecke(1);
+        Pruefe(!rt.update(fuenf, &fuenf) && rt.update(fuenf, &fuenf), "Bildluecke: Treffer ohne Ruecksetzbedingung bleiben gueltig");
+    }
+    {
+        rawnes::AchievementRuntime rt("0xH0010=5.3._R:0xH0011=1");
+        const rawnes::RamMap null{{0x10, 0}, {0x11, 0}}, fuenf{{0x10, 5}, {0x11, 0}};
+        rt.update(null, &null); rt.update(fuenf, &null); rt.update(fuenf, &fuenf);
+        rt.luecke(1);
         Pruefe(!rt.update(fuenf, &fuenf) && !rt.update(fuenf, &fuenf) && !rt.update(fuenf, &fuenf) && rt.update(fuenf, &fuenf),
-               "Bildluecke: Treffer zaehlen von vorn");
+               "Bildluecke: verpasstes Ruecksetzen moeglich, Treffer zaehlen von vorn");
+    }
+    {
+        // Die Pause ist erreicht und gilt fuer immer. Mit allen Bildern loest nichts aus.
+        rawnes::AchievementRuntime rt("P:0xH0011=1.1._0xH0010=5");
+        const rawnes::RamMap null{{0x10, 0}, {0x11, 0}}, pause{{0x10, 0}, {0x11, 1}}, fuenf{{0x10, 5}, {0x11, 0}};
+        rt.update(null, &null); rt.update(null, &null); rt.update(pause, &null);
+        rt.luecke(1);
+        Pruefe(!rt.update(null, &pause) && !rt.update(null, &null) && !rt.update(fuenf, &null) && !rt.update(fuenf, &fuenf),
+               "Bildluecke: erreichte Pause geht nicht verloren");
+    }
+    {
+        // Zeitlimit: hoechstens 5 Bilder. Drei davon hatte das Spiel ohne NMI.
+        rawnes::AchievementRuntime rt("T:0xH0010=5_R:0xH0011=1.5.");
+        const rawnes::RamMap null{{0x10, 0}, {0x11, 0}}, zeit{{0x10, 0}, {0x11, 1}}, ziel{{0x10, 5}, {0x11, 1}};
+        rt.update(null, &null); rt.update(null, &null); rt.update(zeit, &null);
+        rt.stillstand(3, zeit);
+        Pruefe(!rt.update(ziel, &zeit), "Ueberlast: Zeitlimit laeuft weiter");
+    }
+    {
+        // Vor dem Neustart stand 7, danach lief der Wert ungesehen ueber 0 auf 3.
+        rawnes::AchievementRuntime rt("p0xH0010=7_0xH0010=3_0xH0011=1");
+        const rawnes::RamMap alt{{0x10, 7}, {0x11, 0}}, a{{0x10, 3}, {0x11, 0}}, b{{0x10, 3}, {0x11, 1}};
+        rt.update(alt, &alt); rt.update(alt, &alt);
+        rt.neustart();
+        Pruefe(!rt.update(a, &a) && !rt.update(a, &a) && !rt.update(b, &a), "Neustart: Prior-Wert von vorher gilt nicht mehr");
+    }
+    {
+        rawnes::AchievementRuntime rt("p0xH0010=7_0xH0010=3_0xH0011=1");
+        const rawnes::RamMap alt{{0x10, 7}, {0x11, 0}}, a{{0x10, 3}, {0x11, 0}}, b{{0x10, 3}, {0x11, 1}};
+        rt.update(alt, &alt); rt.update(alt, &alt);
+        rt.reset(5);
+        Pruefe(!rt.update(a, &a) && !rt.update(a, &a) && !rt.update(b, &a), "Laden mit Bildluecke: Prior-Wert unbekannt, loest nicht aus");
+        Pruefe(!rt.update(alt, &b) && !rt.update(a, &alt) && rt.update(b, &a), "danach wieder bekannt: loest aus");
+    }
+    {
+        rawnes::AchievementRuntime rt("p0xH0010=7_0xH0010=3_0xH0011=1");
+        const rawnes::RamMap alt{{0x10, 7}, {0x11, 0}}, a{{0x10, 3}, {0x11, 0}}, b{{0x10, 3}, {0x11, 1}};
+        rt.update(a, &a); rt.update(alt, &a);
+        rt.reset(0);
+        Pruefe(!rt.update(a, &a) && !rt.update(a, &a) && rt.update(b, &a), "Laden ohne Bildluecke: Prior-Wert laeuft weiter");
+    }
+    {
+        // In den fehlenden Bildern kann der Gegenzaehler gestiegen sein.
+        rawnes::AchievementRuntime rt("D:0xH0011=1_0xH0010=5.2.");
+        const rawnes::RamMap a{{0x10, 0}, {0x11, 0}}, b{{0x10, 5}, {0x11, 0}};
+        rt.update(a, &a); rt.update(a, &a);
+        rt.reset(5);
+        bool aus = false;
+        for (int i = 0; i < 2; ++i) aus |= rt.update(a, &a);
+        for (int i = 0; i < 4; ++i) aus |= rt.update(b, &a);
+        Pruefe(!aus, "Laden mit Bildluecke: Gegenzaehler gilt als gestiegen");
+    }
+    {
+        // Die Pause ist nach einem Bild erreicht und gilt fuer immer.
+        rawnes::AchievementRuntime rt("P:0xH0011=1.1._0xH0010=5");
+        const rawnes::RamMap pause{{0x10, 0}, {0x11, 1}}, fuenf{{0x10, 5}, {0x11, 0}};
+        Pruefe(!rt.update(pause, &pause) && !rt.update(fuenf, &pause), "Start: Das erste Bild zaehlt schon mit");
+    }
+    {
+        rawnes::AchievementRuntime rt("P:0xH0011=1.1._0xH0010=5");
+        const rawnes::RamMap null{{0x10, 0}, {0x11, 0}}, pause{{0x10, 0}, {0x11, 1}}, fuenf{{0x10, 5}, {0x11, 0}};
+        rt.update(null, &null); rt.update(null, &null);
+        rt.reset(0);
+        Pruefe(!rt.update(pause, &null) && !rt.update(fuenf, &pause), "Laden: Das erste Bild danach zaehlt schon mit");
+    }
+    {
+        rawnes::AchievementRuntime rt("0xH0010=5");
+        const rawnes::RamMap null{{0x10, 0}}, fuenf{{0x10, 5}};
+        rt.update(null, &null); rt.update(null, &null);
+        rt.reset(0);
+        Pruefe(!rt.update(fuenf, &null) && !rt.update(fuenf, &fuenf), "Laden: schon erfuellter Stand loest nicht aus");
+        Pruefe(!rt.update(null, &fuenf) && rt.update(fuenf, &null), "danach neu erfuellt: loest aus");
+    }
+    for (const bool vorlauf : {false, true}) {
+        // Einstieg ins laufende Spiel: Welcher Wert vor der 2 galt, ist offen.
+        rawnes::AchievementRuntime rt("p0xH0010=0_0xH0010=2_0xH0011=1");
+        const rawnes::RamMap a{{0x10, 2}, {0x11, 0}}, b{{0x10, 2}, {0x11, 1}}, c{{0x10, 0}, {0x11, 0}};
+        if (vorlauf) rt.vorlauf(a); else rt.update(a, &a);
+        Pruefe(!rt.update(a, &a) && !rt.update(b, &a), "Einstieg mitten im Spiel: Prior-Wert unbekannt, loest nicht aus");
+        Pruefe(!rt.update(c, &b) && !rt.update(a, &c) && rt.update(b, &a), "Einstieg: nach einer Aenderung bekannt, loest aus");
+    }
+    for (const bool vorlauf : {false, true}) {
+        using E = rawnes::LeaderboardRuntime::Event;
+        rawnes::LeaderboardRuntime lb(3, "t", "VALUE", "p0xH0010=0_0xH0010=2_0xH0011=1", "0xH0011=9", "0xH0011=2", "0xH0011");
+        const rawnes::RamMap a{{0x10, 2}, {0x11, 0}}, b{{0x10, 2}, {0x11, 1}}, c{{0x10, 0}, {0x11, 0}};
+        double wert = 0;
+        if (vorlauf) lb.vorlauf(a); else lb.update(a, &a, &wert);
+        Pruefe(lb.update(a, &a, &wert) == E::None && lb.update(b, &a, &wert) == E::None, "Einstieg: Leaderboard startet nicht mit unbekanntem Prior-Wert");
+        lb.update(c, &b, &wert); lb.update(a, &c, &wert);
+        Pruefe(lb.update(b, &a, &wert) == E::Start, "Einstieg: Leaderboard startet, sobald der Wert bekannt ist");
+    }
+    {
+        rawnes::LeaderboardRuntime lb(1, "t", "VALUE", "0xH0010=1", "0xH0010=9", "0xH0010=2", "0xH0011");
+        double wert = 0;
+        const rawnes::RamMap k0{{0x10, 0}, {0x11, 7}}, k1{{0x10, 1}, {0x11, 7}}, k2{{0x10, 2}, {0x11, 7}};
+        using E = rawnes::LeaderboardRuntime::Event;
+        lb.update(k0, &k0, &wert);
+        const bool gestartet = lb.update(k1, &k0, &wert) == E::Start;
+        Pruefe(gestartet && lb.luecke() && lb.update(k1, &k1, &wert) == E::None && lb.update(k2, &k1, &wert) == E::None,
+               "Leaderboard: nach fehlenden Bildern wird nichts eingereicht");
+    }
+    {
+        rawnes::Bildfolge f;
+        double t = 0; uint8_t gen = 250; int zuFrueh = 0;
+        for (int b = 0; b < 400; ++b) { t += 1000.0 / 50.007; f.nummer(t, t + 0.5, ++gen); const auto v = f.naechstes(); zuFrueh += v.fehlt + v.still; }
+        t += 10 * 1000.0 / 50.007;   // zehn Bilder ohne NMI
+        int still = 0;
+        for (int b = 0; b < 10; ++b) { t += 1000.0 / 50.007; f.nummer(t, t + 0.5, ++gen); still += f.naechstes().still; }
+        Pruefe(zuFrueh == 0 && still >= 9 && still <= 10, "Bilder ohne NMI werden an der Uhr erkannt");
+        f.fehlen(4);
+        const auto v = f.naechstes(), w = f.naechstes();
+        Pruefe(v.fehlt == 4 && w.fehlt == 0, "fehlende Bilder zaehlen genau einmal");
+    }
+    {
+        std::vector<int> folge{7, 200, 7, 7, 8}; size_t k = 0;
+        auto lies = [&](uint32_t, uint32_t) { return std::vector<uint8_t>{(uint8_t)folge[std::min(k++, folge.size() - 1)]}; };
+        Pruefe(rawnes::ringNummerLesen(lies, 0, 5) == 7, "falsch gelesene Bildnummer zaehlt nicht");
+        folge = {8, 9, 9}; k = 0;
+        Pruefe(rawnes::ringNummerLesen(lies, 0, 9) == 9, "Bildnummer laeuft nie rueckwaerts");
     }
     {
         const auto adr = rawnes::collectAddresses({{"1", "0xW07fd=1"}});
@@ -551,6 +687,219 @@ int main() {
         Pruefe(uo.pruefen().keinOrdner, "Karte ohne EDN8 wird erkannt");
     }
 
+    std::printf("\nBildpuffer lesen\n");
+    {
+        // Ein Abschnitt mit drei Werten; lies liefert der Reihe nach die Lesungen.
+        const std::vector<uint8_t> gut = {7, 0xA5, 1, 2, 3, 0x5A, 7};
+        std::vector<std::vector<uint8_t>> lesungen;
+        size_t nr = 0;
+        auto lies = [&](uint32_t, uint32_t) { return lesungen[std::min(nr++, lesungen.size() - 1)]; };
+        auto lage = [&](std::vector<std::vector<uint8_t>> l, std::vector<uint8_t>* w) {
+            lesungen = std::move(l);
+            nr = 0;
+            w->clear();
+            return rawnes::ringBildLesen(lies, 0x6000, 7, {3u, 2u}, *w);
+        };
+        std::vector<uint8_t> w;
+        const std::vector<uint8_t> soll = {1, 2, 3};
+        Pruefe(lage({gut}, &w) == rawnes::BildLage::Gut && w == soll, "ungestoertes Bild gilt");
+        std::vector<uint8_t> falsch = gut;
+        falsch[3] ^= 0x10;
+        Pruefe(lage({falsch, gut, gut}, &w) == rawnes::BildLage::Gut && w == soll, "ein falsches Bit wird durch Nachlesen ersetzt");
+        Pruefe(lage({gut, falsch, gut, falsch, gut}, &w) == rawnes::BildLage::Gestoert && w.empty(),
+               "nie zwei gleiche Lesungen: Bild zaehlt nicht");
+        std::vector<uint8_t> alt = gut;
+        alt[0] = alt[6] = 0xF7;
+        Pruefe(lage({alt}, &w) == rawnes::BildLage::Weg, "anderes Bild an derselben Stelle zaehlt nicht");
+        Pruefe(lage({{7, 0xA5, 1, 2, 0x5A, 7, 0}}, &w) == rawnes::BildLage::Gut && w == std::vector<uint8_t>({1, 2}),
+               "Bild mit der kuerzeren Liste");
+        std::vector<uint8_t> aus;
+        lesungen = {{5, 9}, {5, 8}, {5, 8}};
+        nr = 0;
+        Pruefe(rawnes::ruhigLesen(lies, 0, 2, {5, 8}, aus) && aus == std::vector<uint8_t>({5, 8}),
+               "Einzelabfrage: einmal falsch gelesener Wert zaehlt nicht");
+        nr = 0;
+        lesungen = {{1}, {2}, {3}, {4}, {5}};
+        Pruefe(!rawnes::ruhigLesen(lies, 0, 1, {}, aus), "Einzelabfrage: kein ruhiger Wert, Abfrage zaehlt nicht");
+    }
+
+    std::printf("\nGrosser Bildpuffer und Spiele ohne NMI\n");
+    {
+        // Nachgebildetes Fenster eines Kerns ab Stand 17.
+        std::vector<uint8_t> f(0x8000, 0);
+        bool an = false, gross = false, kaputt = false;
+        int oben = 0, anzahl = 0;
+        auto lies = [&](uint32_t s, uint32_t n) {
+            std::vector<uint8_t> w(f.begin() + s, f.begin() + s + n);
+            if (s == rawnes::kRingLaenge) w[0] = (uint8_t)anzahl;
+            if (s == rawnes::kRingLaengeOben) w[0] = (uint8_t)(anzahl >> 8);
+            if (s == rawnes::kRingZustand) w[0] = (uint8_t)(an | gross << 2);
+            if (s == rawnes::kRingSteuerung) w[0] = 77;
+            if (kaputt && s >= 0x0C00) w[0] ^= 1;
+            return w;
+        };
+        auto schreib = [&](uint32_t s, const std::vector<uint8_t>& d) {
+            if (s == rawnes::kRingSteuerung) { an = d[0] & 1; gross = d[0] & 2; }
+            else if (s == rawnes::kRingLaengeOben) oben = d[0];
+            else if (s == rawnes::kRingLaenge) anzahl = d[0] + (gross ? 256 * oben : 0);
+            else std::copy(d.begin(), d.end(), f.begin() + s);
+        };
+        auto warte = [](int) {};
+        std::vector<uint32_t> adr;
+        for (uint32_t i = 0; i < 300; ++i) adr.push_back(i % 2 ? 0x6000 + i * 7 : i);
+        rawnes::RingForm form = rawnes::ringForm(17, adr.size());
+        Pruefe(form.gross && form.zeit && form.bilder() == 8 && form.abschnitt(9) == 0x6200, "ueber 250 Adressen: grosser Bildpuffer");
+        bool gut = rawnes::ringStarten(lies, schreib, warte, form, adr) == 77 && an && gross && anzahl == 300;
+        for (uint32_t i = 0; i < 300; ++i) {
+            const uint32_t s = 0x0C00 + (i >> 8) * 0x200 + (i & 255), e = i % 2 ? 0x2000 + i * 7 : i;
+            gut = gut && f[s] == (uint8_t)e && f[s + 256] == e >> 8;
+        }
+        Pruefe(gut, "300 Adressen stehen an der richtigen Stelle");
+        adr.resize(100);
+        Pruefe(rawnes::ringStarten(lies, schreib, warte, rawnes::ringForm(17, 100), adr) == 77 && an && !gross && anzahl == 100, "danach wieder klein");
+        kaputt = true;
+        Pruefe(rawnes::ringStarten(lies, schreib, warte, rawnes::ringForm(17, 100), adr) == -1 && !an, "falsch angekommene Liste: Bildpuffer bleibt aus");
+        Pruefe(rawnes::ringPlatz(16) == 252 && rawnes::ringPlatz(17) == 506 && !rawnes::ringForm(16, 252).gross && !rawnes::ringForm(16, 252).zeit,
+               "aeltere Kerne: unveraendert 252 Adressen");
+
+        const std::vector<uint8_t> bild = {7, 0xA5, 1, 2, 0x5A, 7, 0x34, 0x12};
+        std::vector<uint8_t> w;
+        uint16_t zeit = 0;
+        Pruefe(rawnes::ringBildLesen([&](uint32_t, uint32_t n) { return std::vector<uint8_t>(bild.begin(), bild.begin() + n); }, 0, 7, {2u}, w, &zeit) ==
+                       rawnes::BildLage::Gut && w == std::vector<uint8_t>({1, 2}) && zeit == 0x1234, "Zeit seit dem vorigen Bild");
+
+        rawnes::Bildfolge b;
+        b.mitZeit(true);
+        auto ms = [](double x) { return (uint16_t)(x / 0.16384); };
+        bool ruhig = true;
+        for (int i = 0; i < 20; ++i) { b.zeit(ms(19.997)); const auto v = b.naechstes(); ruhig = ruhig && !v.still && !v.fehlt; }
+        Pruefe(ruhig, "jedes Bild da: nichts fehlt");
+        b.zeit(ms(39.99));
+        Pruefe(b.naechstes().still == 1, "ein einzelnes ausgelassenes Bild faellt auf");
+        b.zeit(ms(19.997 + 4.4));
+        const int spaet = b.naechstes().still;
+        b.zeit(ms(19.997 - 4.4));
+        Pruefe(spaet == 0 && b.naechstes().still == 0, "verspaetet erkanntes Bild: nichts fehlt");
+        b.zeit(ms(20 * 19.997));
+        Pruefe(b.naechstes().still == 19, "zwanzigfacher Abstand: 19 Bilder ohne NMI");
+        b.ersatz(5);
+        b.ersatz(9);
+        b.zeit(ms(39.99));
+        const auto ohneNmi = b.naechstes();
+        Pruefe(ohneNmi.fehlt == 1 && !ohneNmi.still, "Spiel ohne NMI: ausgelassenes Bild zaehlt als fehlend");
+        b.ersatz(9);
+        b.zeit(ms(39.99));
+        Pruefe(b.naechstes().still == 1, "wieder mit NMI: Werte stehen");
+        b.zeit(0xFFFF);
+        const auto lang = b.naechstes();
+        Pruefe(lang.fehlt > 500 && lang.still == 0, "sehr lange Pause zaehlt als Luecke");
+    }
+    std::printf("\nAuswahl bei sehr grossen Sets\n");
+    {
+        std::vector<std::vector<uint32_t>> je;
+        for (uint32_t i = 0; i < 100; ++i) { je.push_back({}); for (uint32_t k = 0; k <= i % 10; ++k) je.back().push_back(i * 10 + k); }
+        auto wahl = setauswahl::waehle(je, [](const std::vector<uint32_t>& a) { return a.size() <= 240; });
+        size_t summe = 0;
+        for (size_t i : wahl) summe += je[i].size();
+        Pruefe(summe <= 240 && wahl.size() == 64 && std::is_sorted(wahl.begin(), wahl.end()), "so viele Achievements wie moeglich passen hinein");
+    }
+
+    {
+        rawnes::Bankwache b;
+        uint8_t r = 0;
+        auto lies = [&](uint32_t, uint32_t n) { return std::vector<uint8_t>(n, r); };
+        rawnes::RamMap ram{{0x10, 1}, {0x6000, 2}, {0x7FFF, 3}};
+        b.start(18, 0xF0);
+        auto m = ram; b.abfragen(lies); b.entfernen(m);
+        Pruefe(!b.mehrere() && m.size() == 3, "eine Speicherbank: alle Werte gelten");
+        r = 1; b.abfragen(lies); r = 0; b.abfragen(lies); b.entfernen(m);
+        Pruefe(b.mehrere() && m.size() == 1 && m.count(0x10), "zweite Speicherbank: Modulspeicher gilt nicht mehr");
+        b.neustart();
+        Pruefe(!b.mehrere(), "Neustart: Speicherbank wieder offen");
+        b.start(17, 0x65); const bool klein = b.mehrere(); b.start(17, 0x75);
+        Pruefe(!klein && b.mehrere(), "alter Kern: mehr als 8 KB gelten als unsicher");
+    }
+    std::printf("\nGeladene Speicherstaende\n");
+    {
+        // Fenster des Kerns: Kennung ab 0x0818, Ladezaehler, erstes Bild, Lauf ab 0x0823.
+        std::vector<uint8_t> kern = {'R', 'N', 16, 0xEF}, lade = {5, 0, 2};
+        auto lies = [&](uint32_t stelle, uint32_t n) {
+            const auto& q = stelle < 0x0820 ? kern : lade;
+            return std::vector<uint8_t>(q.begin(), q.begin() + n);
+        };
+        rawnes::Ladewache w;
+        w.start(lies);
+        Pruefe(w.an() && w.abfragen(lies) && !w.pause() && w.bild(10) && !w.nimm(), "neuer Kern, nichts geladen");
+        lade = {5, 0, 5};
+        Pruefe(w.abfragen(lies) && w.pause() && w.bild(20) && !w.nimm(), "Menue offen: Pause, kein Laden");
+        lade = {5, 0, 6};
+        Pruefe(w.abfragen(lies) && w.pause() && w.abfragen(lies) && !w.pause(), "Menue wieder zu");
+        lade = {6, 252, 8};
+        Pruefe(w.abfragen(lies) && w.bild(250) && !w.nimm() && w.bild(251) && !w.nimm() && w.bild(252) && w.nimm() &&
+                   w.bild(253) && !w.nimm(),
+               "Neubeginn genau beim ersten Bild nach dem Laden");
+        lade = {8, 40, 12};
+        Pruefe(w.abfragen(lies) && !w.bild(38) && !w.bild(39) && w.bild(40) && w.nimm(), "zweimal geladen: Bilder dazwischen zaehlen nicht");
+        lade = {9, 60, 14};
+        Pruefe(w.abfragen(lies) && w.bild(60), "Vermerk vorhanden");
+        const bool vermerk = w.nimm();
+        w.zurueck(vermerk);
+        Pruefe(vermerk && w.nimm(), "verworfenes Bild: der Vermerk bleibt");
+        lade = {10, 70, 16};
+        w.abfragen(lies);
+        w.neu();
+        Pruefe(w.bild(70) && !w.nimm(), "Spielneustart geht vor");
+        kern = {'R', 'O', 16, 0xEF};
+        w.start(lies);
+        lade = {77, 1, 1};
+        Pruefe(!w.an() && w.abfragen(lies) && !w.pause() && w.bild(1) && !w.nimm(), "aelterer Kern: ohne Wirkung");
+    }
+
+    std::printf("\nRich Presence\n");
+    {
+        const std::string skript =
+            "Lookup:Ort\r\n0=Brinstar\r\n1=Norfair\r\n*=Unbekannt\r\n\r\n"
+            "Format:Zahl\r\nFormatType=VALUE\r\n\r\n"
+            "Display:\r\n?0xH0010=0?Im Titelbild\r\n?0xH0010=9?Fund @Zahl(I:0xH0020_M:0xH0000)\r\n"
+            "Samus erkundet @Ort(0xH0011), @Zahl(0x 0012) Raketen\r\n";
+        rawnes::RichPresence rp;
+        const auto nie = [](uint32_t) { return std::optional<uint8_t>(); };
+        Pruefe(rp.laden(skript) && rp.adressen().count(0x10) && rp.adressen().count(0x13), "Skript gelesen, Adressen bekannt");
+        rawnes::RamMap r;
+        for (uint32_t a : rp.adressen()) r[a] = 0;
+        r[0x20] = 0x40;
+        r[0x40] = 7;
+        rp.bild(r);
+        Pruefe(rp.text(r, nie) == "Im Titelbild", "bedingte Zeile");
+        r[0x10] = 1; r[0x11] = 1; r[0x12] = 0x2C; r[0x13] = 1;
+        rp.bild(r);
+        Pruefe(rp.text(r, nie) == "Samus erkundet Norfair, 300 Raketen", "Nachschlagetabelle und 16-Bit-Zahl");
+        r[0x10] = 9;
+        rp.bild(r);
+        Pruefe(rp.text(r, nie) == "Fund 7", "Wert ueber einen Verweis");
+        r.erase(0x40);
+        rp.bild(r);
+        Pruefe(rp.text(r, nie).empty(), "Wert fehlt und ist nicht lesbar: kein falscher Text");
+        Pruefe(rp.text(r, [](uint32_t a) { return std::optional<uint8_t>(a == 0x40 ? 8 : 0); }) == "Fund 8", "fehlender Wert wird nachgelesen");
+        Pruefe(!rp.laden("") && !rp.aktiv() && rp.text(r, nie).empty(), "Spiel ohne Skript");
+        Pruefe(rawnes::utf8Kuerzen("ab\xC3\xA9", 3) == "ab" && rawnes::utf8Kuerzen("ab\xC3\xA9", 4) == "ab\xC3\xA9", "Kuerzen zerschneidet kein Zeichen");
+    }
+    std::printf("\nAnfragen an RetroAchievements\n");
+    {
+        std::map<std::string, std::string> gesendet;
+        RaCache cache((basis / "ping.json").u8string());
+        RaClient c(cache, [&](const std::map<std::string, std::string>& p) {
+            gesendet = p;
+            return Json::parse("{\"Success\":true}");
+        });
+        Pruefe(c.ra_ping(1487, "name", "tok", "Samus in Brinstar & mehr").first, "Lebenszeichen angenommen");
+        const RaAnfrage a = ra_anfrage(gesendet);
+        Pruefe(a.pfad == "/dorequest.php" && a.inhalt.find("m=Samus+in+Brinstar+%26+mehr") != std::string::npos &&
+                   a.inhalt.find("r=ping") != std::string::npos,
+               "Rich Presence steht im Inhalt der Anfrage, nicht in der Adresse");
+        const RaAnfrage b = ra_anfrage({{"r", "patch"}, {"g", "1"}});
+        Pruefe(b.pfad == "/dorequest.php?g=1&r=patch" && b.inhalt.empty(), "andere Anfragen unveraendert");
+    }
     fs::remove_all(basis, ec);
 
     std::printf("\n%d ok, %d Fehler\n", g_ok, g_fehler);

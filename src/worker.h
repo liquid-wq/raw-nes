@@ -11,8 +11,13 @@
 //  - diagnoseAchievement() wird auch WAEHREND der Poll-Schleife ausgefuehrt.
 #pragma once
 
+#include "core/ring_leser.h"
+#include "core/bildfolge.h"
+#include "core/ring_form.h"
 #include "ConditionEngine.h"
 #include "RichPresence.h"
+#include "speicherstand.h"
+#include "wram_bank.h"
 #include "RomIndex.h"
 #include "Plausibel.h"
 #include "ed_serial.h"
@@ -82,6 +87,9 @@ public:
     // Ohne laufenden Monitor: 1 = kein Spiel aktiv (Menue oder Konsole aus), 2 = Spiel laeuft.
     std::function<void(int)> leerlaufStatus;
     std::function<void(const std::string&)> hardcoreDowngraded;
+    // Die FPGA-Mapper auf der SD-Karte reichen fuer dieses Spiel nicht.
+    // true = ein Teil der Achievements wird trotzdem ausgewertet.
+    std::function<void(bool)> mapperZuAlt;
     std::function<void()> finished;
     std::function<void(long long, const std::string&)> leaderboardStarted;
     std::function<void(long long, const std::string&)> leaderboardCanceled;
@@ -122,6 +130,7 @@ private:
         Achievement info;
         std::unique_ptr<rawnes::AchievementRuntime> rt;
         bool unlocked = false;
+        bool ausgelassen = false;   // passt nicht in den Bildpuffer (sehr grosses Set)
         std::set<uint32_t> needed;
     };
 
@@ -150,26 +159,25 @@ private:
     void runPollLoop();
 
     // Bildpuffer (FPGA-Build >= 12), siehe worker.cpp.
-    bool richteRingEin();
+    void waehleAchievements();
+    bool richteRingEin(bool leise = false);
     void ringAus();
-    bool leseRingBild(uint8_t f, rawnes::RamMap& ram);
+    rawnes::BildLage leseRingBild(uint8_t f, rawnes::RamMap& ram, uint16_t& zeit);
+    std::optional<uint8_t> leseWert(uint32_t stelle);
     static constexpr int kRingBuild = 12;
     bool dateiPasstNicht_ = false;      // letzte Erkennung: Datei gehoert nicht zum Spiel
-    static constexpr uint32_t kRingGenOffset  = 0x0820;   // lesen: Bildnummer; schreiben: Steuerung
-    static constexpr uint32_t kRingCtrlOffset = 0x0820;
-    static constexpr uint32_t kRingCntOffset  = 0x0821;
-    static constexpr uint32_t kRingStatOffset = 0x0822;   // Bit0 an, Bit1 Kopie laeuft
-    static constexpr uint32_t kRingLoOffset   = 0x0C00;
-    static constexpr uint32_t kRingHiOffset   = 0x0D00;
-    static constexpr uint32_t kRingBufOffset  = 0x6000;
-    static constexpr uint8_t  kRingAbschnitte = 16;
-    static constexpr size_t   kRingMaxAdressen = 252;
     // Einblendung im NES-Bild (src/zusatz/nes_popup.h).
     void nesPopupBeginn();
     nes_popup::Popup nesPopup_;
     std::atomic<int> nichtGebucht_{0};          // Buchungen laufen in eigenen Threads
     Clock::time_point spielSeit_ = Clock::now();
     bool ringAktiv_ = false;
+    int kernStand_ = 0;                 // 0 = aelter als 16
+    size_t ringPlatz_ = 252;            // so viele Adressen fasst der Bildpuffer dieses Kerns
+    rawnes::Bankwache bank_;
+    bool bankGemeldet_ = false;
+    bool setGekuerzt_ = false;          // nicht alle offenen Achievements passen hinein
+    rawnes::RingForm ringForm_;
     uint8_t ringGen_ = 0;
     std::vector<uint16_t> ringAddrs_;
     size_t ringVorher_ = 0;             // Laenge der Liste vor der letzten Erweiterung
@@ -182,8 +190,17 @@ private:
     std::set<uint16_t> zielAddrs_;
     bool zieleVoll_ = false;
     Clock::time_point zielZeit_ = Clock::now();
+    rawnes::Bildfolge folge_;                   // fehlende Bilder und Bilder ohne NMI
+    std::deque<rawnes::Vorher> folgeWarte_;     // dazu passend, was im filter_ wartet
+    rawnes::Ladewache wache_;                   // geladene Speicherstaende
+    rawnes::RichPresence praesenz_;
+    std::vector<uint16_t> praesenzAddrs_;       // zusaetzlich im Bildpuffer, nicht in der Anzeige
+    std::string praesenzText_;                  // zuletzt gemeldet
+    static constexpr int kRingVersuche = 5;
     long long ringBilder_ = 0;
     long long ringLuecken_ = 0;
+    long long ringGestoert_ = 0;        // Bilder ohne zwei gleiche Lesungen
+    std::map<uint32_t, std::vector<uint8_t>> letzteWerte_;   // Einzelabfrage: Stelle -> letzter sicherer Wert
 
     void emitLog(const std::string& s) { if (log) log(s); }
 
